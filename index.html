@@ -1596,18 +1596,22 @@ function catchUp(){
    on an open connection — so the change lands in well under a second instead of
    waiting for the next check. Nothing but a number ever goes through it: the
    ledger itself always comes from your own Google Sheet.                       */
-var SIG=null, sigTries=0, sigTimer=null, SIGMODE="root", sigOpened=false;
+var SIG=null, sigTries=0, sigTimer=null, SIGMODE="sync", sigOpened=false;
 function sigBase(){
   var u=String(CFG.signalUrl||"").trim();
   return u ? u.replace(/\/+$/,"").replace(/\.json$/,"") : "";
 }
-function sigUrl(){ var b=sigBase(); return b ? b+"/rev.json" : ""; }
+/* Everything the app keeps in Firebase lives under "sync", so the database
+   rules can keep the rest of it shut (that is what Firebase's warning emails
+   are about). "rev" at the top is still written for any tab that has not
+   reloaded since the change.                                               */
+function sigUrl(){ var b=sigBase(); return b ? b+"/sync/rev.json" : ""; }
 function startSignal(){
   stopSignal();
   var b=sigBase(); if(!b || DEMO || !AUTH.token) return;
   try{
     /* the whole database: "rev" (go and ask) and "live" (here is the change) */
-    SIG=new EventSource(SIGMODE==="root" ? b+"/.json" : b+"/rev.json");
+    SIG=new EventSource(SIGMODE==="sync" ? b+"/sync.json" : b+"/rev.json");
     sigOpened=false;
     ["put","patch"].forEach(function(kind){
       SIG.addEventListener(kind,function(ev){
@@ -1615,7 +1619,7 @@ function startSignal(){
         var d; try{ d=JSON.parse(ev.data); }catch(e){ return; }
         if(!d) return;
         var path=String(d.path||"/"), data=d.data;
-        if(SIGMODE!=="root"){ if(path==="/") sigRev(data); return; }
+        if(SIGMODE!=="sync"){ if(path==="/") sigRev(data); return; }
         if(path==="/"){
           if(!data || typeof data!=="object") return;
           if(kind==="put"){ sigRev(data.rev); return; }          /* first look: only the revision matters */
@@ -1637,7 +1641,7 @@ function startSignal(){
       net.signal="off"; stopSignal();
       sigTries++;
       /* a database whose rules only open up "rev" still gives us the old signal */
-      if(never && SIGMODE==="root" && sigTries>=2){ SIGMODE="rev"; sigTries=0; }
+      if(never && SIGMODE==="sync" && sigTries>=2){ SIGMODE="rev"; sigTries=0; }
       clearTimeout(sigTimer);
       sigTimer=setTimeout(startSignal, Math.min(2000*Math.pow(1.7,sigTries), 60000));
     };
@@ -1658,10 +1662,10 @@ function liveMany(obj){
 function stopSignal(){ if(SIG){ try{ SIG.close(); }catch(e){} SIG=null; } }
 function signalChange(rev){
   var u=sigUrl(); if(!u) return;
-  try{
-    fetch(u,{method:"PUT",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({r:rev, by:AUTH.user, d:MYDEV, t:Date.now()})}).catch(function(){});
-  }catch(e){}
+  var body=JSON.stringify({r:Number(rev)||0, by:AUTH.user, d:MYDEV, t:Date.now()});
+  [u, sigBase()+"/rev.json"].forEach(function(x){
+    try{ fetch(x,{method:"PUT",headers:{"Content-Type":"application/json"}, body:body}).catch(function(){}); }catch(e){}
+  });
 }
 
 /* ------------------------------------------------------ the change itself, live
@@ -1732,7 +1736,7 @@ function liveSend(){
   if(!n || n>LIVE_MAX || !liveOn()) return;
   var by=AUTH.user, seq=++liveSeq;
   liveEncrypt(JSON.stringify(p)).then(function(box){
-    var u=sigBase()+"/live/"+String(by).replace(/[.#$\[\]\/]/g,"_")+".json";
+    var u=sigBase()+"/sync/live/"+String(by).replace(/[.#$\[\]\/]/g,"_").slice(0,30)+".json";
     return fetch(u,{method:"PUT",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({v:1, by:by, d:MYDEV, t:Date.now(), n:seq, iv:box.iv, c:box.c})});
   }).catch(function(){ /* the ordinary signal and the next look at the Sheet still get it there */ });
@@ -6352,7 +6356,7 @@ function openAdmin(resume){
       if(!raw){ msg.innerHTML='<b style="color:var(--warn)">Nothing to test — the box is empty.</b>'; return; }
       if(!/^https:\/\//i.test(raw) && !/^https?:\/\/localhost/i.test(raw)){
         msg.innerHTML='<b style="color:var(--warn)">That is not an https:// address — your site is https, so the browser will block it.</b>'; return; }
-      var u=raw.replace(/\/+$/,"").replace(/\.json$/,"")+"/rev.json";
+      var u=raw.replace(/\/+$/,"").replace(/\.json$/,"")+"/sync/rev.json";
       msg.textContent="Testing…";
       var stamp=Date.now();
       fetch(u,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({r:0,by:"TEST",t:stamp})})
