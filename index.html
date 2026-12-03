@@ -494,6 +494,20 @@ body.cars-on #panel-reminders,body.cars-on #panel-tags{display:none}
 .sx-opts{display:flex;flex-direction:column;gap:8px;font-size:13px}
 .sx-opts label{display:flex;align-items:center;gap:8px;cursor:pointer}
 .tbtn.danger{color:var(--neg)}
+.fxline{display:block;font-size:13px;font-weight:700;color:var(--ink-2);letter-spacing:0;margin-top:2px}
+.fxline.neg{color:var(--neg)}
+.fxhero{display:block;margin-top:3px;font-size:11.5px;color:var(--ink-3)} .fxhero b{color:var(--ink-2)} .fxhero i{font-style:normal;opacity:.8}
+.c-amt.fx .fxsub,.c-bal .fxsub{display:block;font-size:10.5px;font-weight:600;color:var(--ink-3);margin-top:1px;letter-spacing:0}
+.c-amt.fx{cursor:pointer}
+.addrow #f-cur{width:78px;font-weight:700}
+.addrow.fxon #f-cur{border-color:var(--accent);color:var(--accent)}
+.chip.fxguess{border-color:var(--accent);color:var(--accent)}
+.fx-row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px}
+.fx-row .field input,.fx-row .field select{height:36px}
+.fx-have{padding-bottom:9px}
+.fxr{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line-2);font-size:12.5px;flex-wrap:wrap}
+.fxr label{flex:1 1 220px;display:flex;gap:8px;align-items:center;cursor:pointer} .fxr .d{color:var(--ink-3);font-size:11.5px;flex:none}
+.fxr .fxs{height:28px;flex:none} .fxr b{flex:none;min-width:120px;text-align:right}
 .usd2{display:block;font-size:12px;font-weight:600;color:var(--ink-3);letter-spacing:0;margin-top:1px}
 .card.hero .usd2{font-size:13px}
 .cpy{float:right;margin:1px 0 0 10px;font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:1px 8px;border-radius:999px;white-space:nowrap;line-height:17px}
@@ -893,6 +907,7 @@ body.allview-on .fab{display:none!important}
         <button class="chip" id="f-reset" style="display:none">✕ Clear</button>
         <div class="spacer only-wide"></div>
         <button class="tbtn ghost" id="btn-selall" title="Select every row shown">☑ All</button>
+        <button class="tbtn ghost" id="btn-fx" title="Exchange AED, USD and EUR in this account's bank, at the rate you got">⇄ Exchange</button>
         <button class="tbtn ghost only-wide" id="btn-sort">⇅ Sort by date</button>
         <button class="tbtn ghost only-wide" id="btn-print">Print</button>
       </div>
@@ -901,6 +916,7 @@ body.allview-on .fab{display:none!important}
         <input id="f-date" type="date">
         <input id="f-det" type="text" placeholder="DETAILS OF PAYMENT…" style="text-transform:uppercase">
         <select id="f-pay"><option>CASH</option><option>BANK</option></select>
+        <select id="f-cur" title="Which currency this bank line is in"><option>AED</option><option>USD</option><option>EUR</option></select>
         <div class="seg" id="seg"><button data-sign="-1" class="on">OUT</button><button data-sign="1">IN</button></div>
         <input id="f-amt" type="text" inputmode="decimal" placeholder="0.00">
         <label class="usd" id="usd-wrap" title="Amount is in US dollars"><input type="checkbox" id="f-usd"> $</label>
@@ -1343,6 +1359,14 @@ function keepPlace(fn){
 }
 
 /* ------------------------------------------------------------ merge state */
+function notMine(res,mine){
+  var o={};
+  Object.keys(res).forEach(function(k){
+    var v=res[k];
+    o[k]=Array.isArray(v) ? v.filter(function(x){ var id=(x&&typeof x==="object")?x.id:x; return !mine[id]; }) : v;
+  });
+  return o;
+}
 function ingest(res){
   if(!res) return;
   /* A settings change of ours still on its way to the Sheet: an answer from
@@ -1353,21 +1377,26 @@ function ingest(res){
   if(res.since) DB.since=res.since;
   if(res.online) DB.online=res.online;
   var flashIds=[];
-  (res.accounts||[]).forEach(function(a){ DB.accounts[a.id]=a; });
+  /* Rows we have changed and not yet sent: the Sheet's copy is older than
+     ours, so it must not paint over it for the few seconds until ours lands
+     (that was the "my edit flicked back" moment).                          */
+  var mine=livePendingIds();
+  (res.accounts||[]).forEach(function(a){ if(mine[a.id]) return; DB.accounts[a.id]=a; });
   (res.entries||[]).forEach(function(e){
+    if(mine[e.id]) return;
     var prev=DB.entries[e.id];
     if(prev && prev.updatedAt!==e.updatedAt && e.updatedBy && e.updatedBy!==AUTH.user) flashIds.push(e.id);
     DB.entries[e.id]=e;
   });
-  (res.side||[]).forEach(function(s){ DB.side[s.id]=s; });
-  (res.deletedEntries||[]).forEach(function(id){ delete DB.entries[id]; delete PICK[id]; });
-  (res.deletedSide||[]).forEach(function(id){ delete DB.side[id]; });
-  (res.cars||[]).forEach(function(c){ DB.cars[c.id]=c; });
-  (res.costs||[]).forEach(function(c){ DB.costs[c.id]=c; });
+  (res.side||[]).forEach(function(s){ if(mine[s.id]) return; DB.side[s.id]=s; });
+  (res.deletedEntries||[]).forEach(function(id){ if(mine[id]) return; delete DB.entries[id]; delete PICK[id]; });
+  (res.deletedSide||[]).forEach(function(id){ if(mine[id]) return; delete DB.side[id]; });
+  (res.cars||[]).forEach(function(c){ if(mine[c.id]) return; DB.cars[c.id]=c; });
+  (res.costs||[]).forEach(function(c){ if(mine[c.id]) return; DB.costs[c.id]=c; });
   (res.deletedCars||[]).forEach(function(id){ delete DB.cars[id]; });
   (res.deletedCosts||[]).forEach(function(id){ delete DB.costs[id]; });
   if(res.audit && res.audit.length) DB.audit=res.audit;
-  liveNoteFrom(res);
+  liveNoteFrom(Object.keys(mine).length ? notMine(res,mine) : res);
   rebuild(); cacheAll();
   secCheckSaved(res);
   if(isEditing()){ RENDER_PENDING=true; return; }   /* the drawing can wait */
@@ -1895,7 +1924,7 @@ function totals(a){
     if(String(e.payBy||"").toUpperCase()==="BANK") bank+=v; else cash+=v;
   });
   var r=0,p=0; a.recv.forEach(function(x){r+=x.amount;}); a.pay.forEach(function(x){p+=x.amount;});
-  return {bal:bal,in:inn,out:out,cash:cash,bank:bank,recv:r,pay:p,n:a.entries.length,hidden:hidden,hiddenSum:hiddenSum,xnet:extraNet(a)};
+  return {bal:bal,in:inn,out:out,cash:cash,bank:bank,recv:r,pay:p,n:a.entries.length,hidden:hidden,hiddenSum:hiddenSum,xnet:extraNet(a),fx:fxTotals(a.entries)};
 }
 function anchorOf(a,kind){
   for(var i=0;i<a.entries.length;i++){
@@ -1909,14 +1938,14 @@ function filtered(a){
   return a.entries.filter(function(e){
     if(ui.tag==="rem"){ if(!isRem(e)) return false; }
     else if(ui.tag==="cp"||ui.tag==="ncp"){
-      if(isAnchor(e) || !e.date || !Number(e.amount)) return false;
+      if(isAnchor(e) || !e.date || !amtKey(e)) return false;
       if(!!COPYMATCH[e.id] !== (ui.tag==="cp")) return false;
     }
     else if(ui.tag==="hide"){ if(!isHidden(e)) return false; }
     else if(ui.tag!=="all"){ var col=colourOf(e); if(ui.tag==="none"?!!col:col!==ui.tag) return false; }
     if(ui.payBy!=="all" && String(e.payBy||"").toUpperCase()!==ui.payBy) return false;
     if(ui.month!=="all" && monthKey(e.date)!==ui.month) return false;
-    if(q && ((e.details||"")+" "+(e.payBy||"")+" "+fmtDate(e.date)+" "+e.amount).toLowerCase().indexOf(q)<0) return false;
+    if(q && ((e.details||"")+" "+(e.payBy||"")+" "+fmtDate(e.date)+" "+e.amount+" "+fxText(e)).toLowerCase().indexOf(q)<0) return false;
     return true;
   });
 }
@@ -2024,16 +2053,27 @@ function renderTabs(){
   if($("#tab-add")) $("#tab-add").onclick=addAccount;
 }
 function allTotals(){
-  var t={bal:0,in:0,out:0,cash:0,bank:0,recv:0,pay:0,xnet:0,n:0,byCur:{}};
+  var t={bal:0,in:0,out:0,cash:0,bank:0,recv:0,pay:0,xnet:0,n:0,byCur:{},fx:{USD:0,EUR:0}};
   S.accounts.forEach(function(a){
     if(!includedInAll(a)) return;
     var x=totals(a);
     t.bal+=x.bal; t.in+=x.in; t.out+=x.out; t.cash+=x.cash; t.bank+=x.bank; t.recv+=x.recv; t.pay+=x.pay; t.xnet+=x.xnet; t.n+=x.n;
+    FX_CURS.forEach(function(c){ t.fx[c]=Math.round((t.fx[c]+(x.fx[c]||0))*100)/100; });
     var c=a.currency||"AED";
     if(!t.byCur[c]) t.byCur[c]={bal:0,recv:0,pay:0,xnet:0,n:0};
     t.byCur[c].bal+=x.bal; t.byCur[c].recv+=x.recv; t.byCur[c].pay+=x.pay; t.byCur[c].xnet+=x.xnet; t.byCur[c].n+=x.n;
   });
   return t;
+}
+/* the bank's dollars and euros, under the dirham figures */
+function fxCardLines(o){
+  return fxHeld(o).map(function(c){ return '<span class="fxline '+(o[c]<0?"neg":"")+'">'+esc(fmt(o[c],c))+'</span>'; }).join("");
+}
+function fxHeroNote(aed,o){
+  var h=fxHeld(o); if(!h.length) return "";
+  var all=fxAllInAed(aed,o);
+  return '<span class="fxhero">also in the bank: <b>'+h.map(function(c){ return esc(fmt(o[c],c)); }).join("</b> · <b>")+'</b>'+
+    (all!=null?' · all in AED ≈ <b>'+esc(fmt(all,"AED"))+'</b> <i>('+esc(fxRateNote(o))+')</i>':'')+'</span>';
 }
 function renderStats(){
   var a=acct();
@@ -2055,9 +2095,9 @@ function renderStats(){
     var main=mainCurrency();
     $("#stats").innerHTML =
       card("hero","All accounts — balance", fmt(T.byCur[main]?T.byCur[main].bal:T.bal, main)+usdOf(T.byCur[main]?T.byCur[main].bal:T.bal, main), (T.bal<0?"neg":"pos"),
-           S.accounts.filter(includedInAll).length+" accounts · "+T.n+" entries")+
+           S.accounts.filter(includedInAll).length+" accounts · "+T.n+" entries"+fxHeroNote(T.bal,T.fx))+
       card("","Cash balance",fmt(T.cash,main)+usdOf(T.cash,main),T.cash<0?"neg":"","all counted accounts")+
-      card("","Bank balance",fmt(T.bank,main)+usdOf(T.bank,main),T.bank<0?"neg":"","all counted accounts")+
+      card("","Bank balance",fmt(T.bank,main)+usdOf(T.bank,main)+fxCardLines(T.fx),T.bank<0?"neg":"","all counted accounts")+
       card("","Receivable",fmt(T.recv,main),"pos","owed to you")+
       card("","Payable",fmt(T.pay,main),"neg","you owe");
     $("#brandsub").textContent=(AUTH.user?AUTH.user+" · ":"")+"All accounts";
@@ -2068,18 +2108,20 @@ function renderStats(){
   $("#stats").innerHTML =
     card("hero", esc(a.name)+" — balance", fmt(t.bal,a.currency)+usdOf(t.bal,a.currency), t.bal<0?"neg":"pos",
          t.n+(t.n===1?" entry":" entries")+(a.opening?" · opening "+fmt(a.opening,a.currency):"")+
-         (t.hidden?' · <b style="color:var(--ink-3)">'+t.hidden+" not counted</b>":""))+
+         (t.hidden?' · <b style="color:var(--ink-3)">'+t.hidden+" not counted</b>":"")+fxHeroNote(t.bal,t.fx))+
     card("","Money in",fmt(t.in,a.currency),"pos","all credits")+
     card("","Money out",fmt(t.out,a.currency),"neg","all debits")+
     card("","Cash balance",fmt(t.cash,a.currency)+usdOf(t.cash,a.currency),t.cash<0?"neg":"",
          (ca?"opening "+fmt(ca.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='CASH'>set balance</span>")+
-    card("","Bank balance",fmt(t.bank,a.currency)+usdOf(t.bank,a.currency),t.bank<0?"neg":"",
+    card("","Bank balance",fmt(t.bank,a.currency)+usdOf(t.bank,a.currency)+fxCardLines(t.fx),t.bank<0?"neg":"",
          (ba?"opening "+fmt(ba.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='BANK'>set balance</span>");
   $$("#stats [data-setbal]").forEach(function(b){ b.onclick=function(){ openBalances(S.activeId); }; });
   $("#brandsub").textContent=(AUTH.user?AUTH.user+" · ":"")+a.name;
   function card(c,k,v,vc,s){ return '<div class="card '+c+'"><div class="k">'+k+'</div><div class="v num '+vc+'">'+v+'</div><div class="s">'+s+'</div></div>'; }
 }
+function fxButton(){ var b=$("#btn-fx"); if(b) b.style.display=(isAll()||isCars()||readOnly())?"none":""; }
 function renderChips(){
+  fxButton();
   var used={}, anyRem=false, anyHid=false;
   acct().entries.forEach(function(e){ var c=colourOf(e); if(c) used[c]=true; if(isRem(e)) anyRem=true; if(isHidden(e)) anyHid=true; });
   var html='<button class="chip '+(ui.tag==="all"?"on":"")+'" data-tag="all">All</button>';
@@ -2095,9 +2137,11 @@ function renderChips(){
     html+='<button class="chip '+(ui.tag==="cp"?"on":"")+'" data-tag="cp">Copied</button>';
   }
   if(!isMirror(acct()) && (ui.tag==="cp"||ui.tag==="ncp")) ui.tag="all";
+  var fg=(!isAll()&&!isCars()&&!readOnly()) ? fxGuesses(acct()).length : 0;
+  if(fg) html+='<button class="chip fxguess" data-fxreview="1" title="Lines at AED 0 whose details mention euros or dollars">💱 '+fg+' look like EUR / USD</button>';
   if(Object.keys(used).length) html+='<button class="chip '+(ui.tag==="none"?"on":"")+'" data-tag="none">Untagged</button>';
   $("#tagchips").innerHTML=html;
-  $$("#tagchips .chip").forEach(function(c){ c.onclick=function(){ ui.tag=c.dataset.tag; renderChips(); renderTable(); }; });
+  $$("#tagchips .chip").forEach(function(c){ c.onclick=function(){ if(c.dataset.fxreview) return openFxReview(); ui.tag=c.dataset.tag; renderChips(); renderTable(); }; });
   $("#f-reset").style.display=filtersOn()?"":"none";
 }
 function renderMonths(){
@@ -2108,6 +2152,22 @@ function renderMonths(){
   sel.innerHTML='<option value="all">All months</option>'+list.map(function(k){return '<option value="'+k+'">'+monthName(k)+'</option>';}).join("");
   sel.value=seen[ui.month]?ui.month:"all"; if(sel.value==="all") ui.month="all";
 }
+/* the Total cell: dirhams as before; a euro or dollar line shows its own money;
+   an exchange shows both sides and the rate */
+function amtCell(e,a,v,isBlank){
+  if(isBlank) return '<td class="c-amt num amt zero" data-field="amount"></td>';
+  var f=fxOf(e), ks=FX_CURS.filter(function(c){ return f[c]; });
+  if(!ks.length) return '<td class="c-amt num amt '+(v===0?"zero":(v<0?"neg":"pos"))+'" data-field="amount">'+fmt(v,a.currency,{plus:true})+'</td>';
+  var legs=ks.map(function(c){ return {c:c, v:f[c]}; });
+  if(Math.abs(v)>=0.005) legs.push({c:a.currency, v:v});
+  legs.sort(function(x,y){ return (y.v>0)-(x.v>0); });            /* what came in on top */
+  var main=legs[0], rest=legs.slice(1), r=fxRateOf(e);
+  return '<td class="c-amt num amt fx '+(main.v<0?"neg":"pos")+'" data-field="amount" title="'+(rest.length?"Exchange":"Held in "+main.c+" — not in the AED balance")+'">'+
+    esc(fmt(main.v,main.c,{plus:true}))+
+    (rest.length?'<span class="fxsub">'+rest.map(function(l){ return esc(fmt(l.v,l.c,{plus:true})); }).join(" · ")+(r?' @ '+r:'')+'</span>'
+                :'<span class="fxsub">'+esc(main.c)+' bank</span>')+'</td>';
+}
+function fxBalText(o){ return Object.keys(o).map(function(c){ return esc(fmt(o[c],c)); }).join(" · "); }
 function renderTable(){
   document.body.classList.remove("allview-on");
   $("#allview").style.display="none";
@@ -2116,11 +2176,16 @@ function renderTable(){
   $("#toolbar").style.display="";
   $("#addrow").style.display = isTouch() && !document.body.classList.contains("addopen") ? "none" : "";
   var a=acct(), rows=filtered(a), off=filtersOn(), mir=isMirror(a);
-  var bal={}, run=Number(a.opening)||0;
+  var bal={}, run=Number(a.opening)||0, fxrun={USD:0,EUR:0}, fxbal={};
   for(var i=a.entries.length-1;i>=0;i--){
     var ee=a.entries[i];
     if(!isHidden(ee)) run+=Number(ee.amount)||0;
     bal[ee.id]=run;
+    var ff=fxOf(ee), fk=Object.keys(ff);
+    if(fk.length){
+      fxbal[ee.id]={};
+      fk.forEach(function(c){ if(!isHidden(ee)) fxrun[c]=Math.round((fxrun[c]+ff[c])*100)/100; fxbal[ee.id][c]=fxrun[c]; });
+    }
   }
   var html=rows.map(function(e,idx){
     var col=colourOf(e), t=tagOf(col), rem=isRem(e), hid=isHidden(e), anc=isAnchor(e), v=Number(e.amount)||0;
@@ -2140,8 +2205,8 @@ function renderTable(){
         (hid?'<button class="unhide" data-hide="'+e.id+'" title="Not counted — click to count it again">'+EYE+'</button>':'')+
         esc(UP(e.details))+'</td>'+
       '<td class="c-pay" data-field="payBy">'+(isBlank?"":'<span class="pill '+(String(e.payBy).toUpperCase()==="BANK"?"bank":"")+'">'+esc(e.payBy||"CASH")+'</span>')+'</td>'+
-      '<td class="c-amt num amt '+(v===0?"zero":(v<0?"neg":"pos"))+'" data-field="amount">'+(isBlank?"":fmt(v,a.currency,{plus:true}))+'</td>'+
-      '<td class="c-bal num">'+(isBlank?"":(hid?"—":(off?"·":esc(fmt(bal[e.id],a.currency)))))+'</td>'+
+      amtCell(e,a,v,isBlank)+
+      '<td class="c-bal num">'+(isBlank?"":(hid?"—":(off?"·":(fxbal[e.id]&&!v ? fxBalText(fxbal[e.id]) : esc(fmt(bal[e.id],a.currency))+(fxbal[e.id]?'<span class="fxsub">'+fxBalText(fxbal[e.id])+'</span>':'')))))+'</td>'+
       '<td class="c-act">'+
         '<button class="eye only-wide" data-hide="'+e.id+'" title="'+(hid?"Count this entry again":"Leave this entry out of the totals")+'">'+EYE+'</button>'+
         (off?'':'<button class="drag" data-drag="'+e.id+'" title="Hold and drag to move this row">'+GRIP+'</button>')+
@@ -2208,7 +2273,7 @@ function renderAllView(){
       '<td class="num" data-l="Money in" style="color:var(--pos)">'+fmt(t.in,a.currency)+'</td>'+
       '<td class="num" data-l="Money out" style="color:var(--neg)">'+fmt(t.out,a.currency)+'</td>'+
       '<td class="num" data-l="Cash">'+fmt(t.cash,a.currency)+'</td>'+
-      '<td class="num" data-l="Bank">'+fmt(t.bank,a.currency)+'</td>'+
+      '<td class="num" data-l="Bank">'+fmt(t.bank,a.currency)+fxCardLines(t.fx)+'</td>'+
       '<td class="num" data-l="Receivable">'+fmt(t.recv,a.currency)+'</td>'+
       '<td class="num" data-l="Payable">'+fmt(t.pay,a.currency)+'</td>'+
       '<td class="num" data-l="Balance" style="font-weight:700;color:'+(t.bal<0?"var(--neg)":"var(--ink)")+'">'+fmt(t.bal,a.currency)+'</td></tr>';
@@ -2281,7 +2346,8 @@ function renderSide(){
   });
   $("#position").innerHTML =
     kv(isAll()?"All balances":"Ledger balance",fmt(t.bal,cur))+kv("+ Receivable",fmt(t.recv,cur))+kv("− Payable",fmt(t.pay,cur))+xlines+
-    '<div class="kv" style="background:var(--panel-2)"><span style="color:var(--ink)">Net position</span><b class="num" style="color:'+(net2<0?"var(--neg)":"var(--pos)")+'">'+fmt(net2,cur)+'</b></div>';
+    '<div class="kv" style="background:var(--panel-2)"><span style="color:var(--ink)">Net position</span><b class="num" style="color:'+(net2<0?"var(--neg)":"var(--pos)")+'">'+fmt(net2,cur)+'</b></div>'+
+    fxHeld(t.fx||{}).map(function(c){ return kv("+ "+c+" in the bank",fmt(t.fx[c],c)); }).join("");
   function kv(k,v){ return '<div class="kv"><span>'+k+'</span><b class="num">'+v+'</b></div>'; }
 
   renderSections();
@@ -2317,6 +2383,12 @@ function auditLine(r){
     case "ADD":     return "added <b>"+esc(r.note||"an entry")+"</b> ("+esc(r.newValue)+")"+acc;
     case "EDIT":    return "changed <b>"+esc(r.field)+"</b>"+acc+" from <span class='old'>"+esc(r.oldValue)+"</span> to <span class='new'>"+esc(r.newValue)+"</span>"+what;
     case "TAG": {
+      var fxO=String(r.oldValue||"").split(",").filter(function(x){ return FX_RE.test(x.trim()); }).sort().join(),
+          fxN=String(r.newValue||"").split(",").filter(function(x){ return FX_RE.test(x.trim()); }).sort().join();
+      if(fxO!==fxN){
+        var fe={tag:r.newValue}, txt=fxText(fe);
+        return (txt ? "set <b>"+esc(r.note||"an entry")+"</b> to "+esc(txt) : "set <b>"+esc(r.note||"an entry")+"</b> back to AED")+acc;
+      }
       var cpO=String(r.oldValue||"").split(",").filter(function(x){ return x.indexOf("cp:")===0; }).sort().join(),
           cpN=String(r.newValue||"").split(",").filter(function(x){ return x.indexOf("cp:")===0; }).sort().join();
       if(cpO!==cpN){
@@ -2599,6 +2671,8 @@ function startEdit(td){
   var tr=td.closest("tr"); if(!tr||tr.classList.contains("opening")) return;
   var e=findEntry(tr.dataset.id); if(!e) return;
   var field=td.dataset.field, el;
+  if(field==="amount" && isForeign(e)) return isExchange(e) ? openExchange(e.id) : openFxEdit(e.id);
+  if(field==="payBy" && isForeign(e)) return toast("Euro and dollar lines are bank only — use Currency in the right-click menu to change it");
   if(field==="date"){ el=document.createElement("input"); el.type="date"; el.value=e.date||todayISO(); }
   else if(field==="payBy"){
     el=document.createElement("select");
@@ -3060,7 +3134,7 @@ function splitEntries(ids, copy){
     var h=halves(e.amount);
     pair.forEach(function(t,i){
       base[i]-=1;
-      var c={id:uid(), accountId:t.id, date:e.date, details:UP(e.details), payBy:e.payBy, amount:h[i], tag:noCp(e.tag)};
+      var c={id:uid(), accountId:t.id, date:e.date, details:UP(e.details), payBy:e.payBy, amount:h[i], tag:noCp(isForeign(e)?fxHalvesTag(e.tag)[i]:e.tag)};
       DB.entries[c.id]=Object.assign({pos:base[i], deleted:"", createdBy:AUTH.user, createdAt:new Date().toISOString(),
         updatedBy:AUTH.user, updatedAt:new Date().toISOString()}, c);
       op({t:"addEntry", e:c});
@@ -4016,6 +4090,7 @@ function openCtx(x,y,id){
     '<button class="sw2 '+(!colourOf(e)?"on":"")+'" style="background:var(--panel-2);color:var(--ink-3);border:1px dashed var(--line)" data-tag="" title="No tag">✕</button></div>'+
     '<button class="ci" data-act="rem">'+(isRem(e)?"🔕 Remove from reminders":"🔔 Add to reminders")+'</button>'+
     '<button class="ci" data-act="hide">'+EYE+(isHidden(e)?" Count this entry again":" Leave out of the totals")+'</button>'+
+    '<button class="ci" data-act="fx">💱 Currency (AED / USD / EUR)</button>'+
     (isMirror(acct())?'<button class="ci" data-act="cplink">🔗 Where was this copied?</button>':'')+
     (others.length?'<div class="lab">Send to another account</div><div class="wrap">'+
       '<div class="seg" id="ctx-mode" style="width:100%;height:32px;margin-bottom:5px">'+
@@ -4076,6 +4151,7 @@ function openCtx(x,y,id){
       var act=b.dataset.act; closeCtx();
       if(act==="hist") return openHistory(e.id);
       if(act==="cplink") return openCopyPicker(e.id);
+      if(act==="fx") return openFxEdit(e.id);
       if(act==="up") return moveRow(e.id,-1);
       if(act==="down") return moveRow(e.id,1);
       if(act==="rem") return toggleRem([e.id]);
@@ -4088,6 +4164,12 @@ function openCtx(x,y,id){
         DB.entries[copy.id]=Object.assign({},copy,{pos:dp,createdBy:AUTH.user,createdAt:new Date().toISOString(),updatedBy:AUTH.user,updatedAt:new Date().toISOString()});
         op({t:"addEntry", e:copy});
         op({t:"update", id:copy.id, field:"pos", val:dp});   // keep it next to the original
+      }
+      if(act==="flip" && isExchange(e)) return toast("Change an exchange by clicking its amount");
+      if(act==="flip" && isForeign(e)){
+        var ft=fxScaleTag(e.tag,-1);
+        if(DB.entries[e.id]) DB.entries[e.id].tag=ft;
+        op({t:"update", id:e.id, field:"tag", val:ft});
       }
       if(act==="flip"){
         var v=-(Number(e.amount)||0);
@@ -5829,14 +5911,15 @@ function stamp(){ var d=new Date(); return d.getFullYear()+pad(d.getMonth()+1)+p
 function csvCell(v){ v=String(v==null?"":v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
 function exportCSV(accts){
   var multi=accts.length>1, lines=[];
-  lines.push((multi?["ACCOUNT"]:[]).concat(["DATE","DETAILS OF PAYMENT","PAY BY","TOTAL","CURRENCY","TAG","ADDED BY","ADDED AT","LAST EDIT BY","LAST EDIT AT"]).map(csvCell).join(","));
+  lines.push((multi?["ACCOUNT"]:[]).concat(["DATE","DETAILS OF PAYMENT","PAY BY","TOTAL","CURRENCY","USD","EUR","RATE","TAG","ADDED BY","ADDED AT","LAST EDIT BY","LAST EDIT AT"]).map(csvCell).join(","));
   accts.forEach(function(a){
     a.entries.forEach(function(e){
-      lines.push((multi?[a.name]:[]).concat([fmtDate(e.date),e.details,e.payBy,e.amount,a.currency,
+      var xf=fxOf(e);
+      lines.push((multi?[a.name]:[]).concat([fmtDate(e.date),e.details,e.payBy,e.amount,a.currency,xf.USD||"",xf.EUR||"",fxRateOf(e)||"",
         [colourOf(e)?tagLabel(colourOf(e)):"", isRem(e)?"REMINDER":"", isHidden(e)?"NOT COUNTED":"", isAnchor(e)?"OPENING BALANCE":""].filter(Boolean).join(" + "),
         e.createdBy||"",fmtWhen(e.createdAt),e.updatedBy||"",fmtWhen(e.updatedAt)]).map(csvCell).join(","));
     });
-    lines.push((multi?[a.name]:[]).concat(["","OPENING BALANCE","",a.opening,a.currency,"","","","",""]).map(csvCell).join(","));
+    lines.push((multi?[a.name]:[]).concat(["","OPENING BALANCE","",a.opening,a.currency,"","","","","","","",""]).map(csvCell).join(","));
   });
   download("hisaab-"+(multi?"all-accounts":accts[0].name.replace(/[^\w]+/g,"-").toLowerCase())+"-"+stamp()+".csv", lines.join("\n"), "text/csv");
   toast("CSV downloaded");
@@ -5907,7 +5990,8 @@ function usdHint(){
   var raw=$("#f-amt").value.trim(), n=parseAmount(raw);
   var h=$("#usd-hint");
   $("#usd-wrap").classList.toggle("on", usdOn());
-  if(usdOn() && !isNaN(n) && n!==0) h.textContent="= "+fmt(Math.abs(n)*USD_RATE, acct().currency)+"  @ "+USD_RATE;
+  if(curOn()!=="AED") h.textContent=(!isNaN(n)&&n!==0?fmt(Math.abs(n),curOn())+" ":"")+"kept in "+curOn()+" — not added to AED";
+  else if(usdOn() && !isNaN(n) && n!==0) h.textContent="= "+fmt(Math.abs(n)*USD_RATE, acct().currency)+"  @ "+USD_RATE;
   else h.textContent="";
 }
 /* Typed in dollars: the details keep the dollar figure, e.g.
@@ -5926,20 +6010,22 @@ function addEntry(){
   if(isNaN(n)){ $("#f-amt").focus(); return toast("Enter an amount"); }
   var det=UP($("#f-det").value.trim());
   if(!det){ $("#f-det").focus(); return toast("Add a short detail"); }
-  var wasUsd=usdOn();
+  var fcur=curOn();
+  var wasUsd=usdOn() && fcur==="AED";
   if(wasUsd) det=withUsdNote(det, n);
   var mag=Math.abs(n) * (wasUsd?USD_RATE:1);
-  var v = (/-/.test(raw) ? -1 : sign) * mag;
-  var e={id:uid(), accountId:a.id, date:$("#f-date").value||todayISO(), details:det, payBy:$("#f-pay").value, amount:v, tag:""};
+  var v = (/-/.test(raw) ? -1 : sign) * mag, ftag="";
+  if(fcur!=="AED"){ var fm={}; fm[fcur]=v; ftag=withFx("",fm,0); v=0; }     /* euros and dollars stay euros and dollars */
+  var e={id:uid(), accountId:a.id, date:$("#f-date").value||todayISO(), details:det, payBy:$("#f-pay").value, amount:v, tag:ftag};
   var min=a.entries.reduce(function(m,x){return Math.min(m,x.pos);},0)-1;
   DB.entries[e.id]=Object.assign({pos:min, deleted:"", createdBy:AUTH.user, createdAt:new Date().toISOString(), updatedBy:AUTH.user, updatedAt:new Date().toISOString()}, e);
   op({t:"addEntry", e:e});
   $("#f-det").value=""; $("#f-amt").value="";
   $("#f-usd").checked=false; usdHint();          // $ resets every time, so nobody converts twice by accident
   rebuild(); renderAll();
-  var msg = wasUsd ? "Added "+fmt(v,a.currency)+"  (from $"+Math.abs(n).toLocaleString("en-US")+")" : "Added "+fmt(v,a.currency);
+  var msg = ftag ? "Added "+fxText(e)+" to the "+fcur+" bank balance" : (wasUsd ? "Added "+fmt(v,a.currency)+"  (from $"+Math.abs(n).toLocaleString("en-US")+")" : "Added "+fmt(v,a.currency));
   if($("#addrow").parentNode.id==="add-host"){ closeModal(); toast(msg); }
-  else { $("#f-det").focus(); $("#tablewrap").scrollTop=0; if(wasUsd) toast(msg); }
+  else { $("#f-det").focus(); $("#tablewrap").scrollTop=0; if(wasUsd||ftag) toast(msg); }
 }
 
 /* ========================================================= YOUR OWN SECTIONS
@@ -6148,6 +6234,13 @@ function isMirror(a){
 }
 var COPYMATCH={}, FLASHTO={};          /* row id → keep it lit until then, even through a redraw */
 function cents(v){ return Math.round(Math.abs(Number(v)||0)*100); }
+/* what to match on: dirhams, or — for a euro / dollar line — its own money */
+function amtKey(e){
+  if(Number(e.amount)) return String(cents(e.amount));
+  var f=fxOf(e), k=Object.keys(f);
+  return k.length===1 ? k[0]+cents(f[k[0]]) : "";
+}
+function amtNeg(e){ if(Number(e.amount)) return Number(e.amount)<0; var f=fxOf(e), k=Object.keys(f); return k.length?f[k[0]]<0:false; }
 function buildCopyMatch(){
   var out={}, mirrors=S.accounts.filter(isMirror);
   if(!mirrors.length){ COPYMATCH=out; return; }
@@ -6155,14 +6248,14 @@ function buildCopyMatch(){
   S.accounts.forEach(function(a){
     if(isMirror(a)) return;
     a.entries.forEach(function(e){
-      if(isAnchor(e) || !e.date || !Number(e.amount)) return;
-      var k=dayKey(e)+"|"+cents(e.amount);
+      if(isAnchor(e) || !e.date || !amtKey(e)) return;
+      var k=dayKey(e)+"|"+amtKey(e);
       (pool[k]=pool[k]||[]).push({e:e, a:a, used:false});
     });
   });
   var lines=[];
   mirrors.forEach(function(m){ m.entries.forEach(function(e){
-    if(isAnchor(e) || !e.date || !Number(e.amount)) return;
+    if(isAnchor(e) || !e.date || !amtKey(e)) return;
     lines.push(e);
   }); });
   /* 0 — linked by hand: those come first, and the copies they name are taken */
@@ -6183,14 +6276,15 @@ function buildCopyMatch(){
   });
   /* 1 — a single copy: same day, same amount; the same direction first */
   lines.forEach(function(e){
-    var list=pool[dayKey(e)+"|"+cents(e.amount)]||[], sg=Number(e.amount)<0;
-    var hit=list.filter(function(x){ return !x.used && (Number(x.e.amount)<0)===sg; })[0] ||
+    var list=pool[dayKey(e)+"|"+amtKey(e)]||[], sg=amtNeg(e);
+    var hit=list.filter(function(x){ return !x.used && amtNeg(x.e)===sg; })[0] ||
             list.filter(function(x){ return !x.used; })[0];
     if(hit){ hit.used=true; out[e.id]=[hit]; }
   });
   /* 2 — split in half between two accounts */
   lines.forEach(function(e){
     if(out[e.id]) return;
+    if(!Number(e.amount)) return;                  /* 50/50 halves: dirham lines */
     var c=cents(e.amount); if(c<2) return;
     var d=dayKey(e), lo=Math.floor(c/2), hi=Math.ceil(c/2), cand=[];
     [lo,hi].filter(function(v,i,arr){ return arr.indexOf(v)===i; }).forEach(function(h){
@@ -6206,13 +6300,13 @@ function buildCopyMatch(){
   COPYMATCH=out;
 }
 function copyChip(e, a){
-  if(!isMirror(a) || isAnchor(e) || !e.date || !Number(e.amount)) return "";
+  if(!isMirror(a) || isAnchor(e) || !e.date || !amtKey(e)) return "";
   var m=COPYMATCH[e.id];
   if(m==="none") return '<span class="cpy na" data-cpypick="'+e.id+'" title="Marked as nothing to copy — click to change">nothing to copy</span>';
   if(!m) return '<span class="cpy no" data-cpypick="'+e.id+'" title="No entry with this date and amount in any other account — click to pick where it went">not copied</span>';
   var names=m.map(function(x){ return canSeeAccount(x.a.id) ? x.a.name : "another account"; });
   var tip=m.map(function(x){
-    return (canSeeAccount(x.a.id)?x.a.name:"another account")+": "+UP(x.e.details||"")+" ("+fmt(x.e.amount,x.a.currency)+")";
+    return (canSeeAccount(x.a.id)?x.a.name:"another account")+": "+UP(x.e.details||"")+" ("+(isForeign(x.e)&&!Number(x.e.amount)?fxText(x.e):fmt(x.e.amount,x.a.currency))+")";
   }).join("\n");
   var man=m.some(function(x){ return x.manual; });
   return '<span class="cpy ok" data-cpygo="'+e.id+'" title="'+esc("Copied — "+(man?"linked by hand\n":(m.length>1?"split 50/50\n":""))+tip+(m.every(function(x){return canSeeAccount(x.a.id);})?"\nClick to go there":""))+'">'+
@@ -6232,7 +6326,7 @@ function copyGo(id){
 }
 function notCopiedCount(a){
   if(!isMirror(a)) return 0;
-  var n=0; a.entries.forEach(function(e){ if(!isAnchor(e) && e.date && Number(e.amount) && !COPYMATCH[e.id]) n++; });
+  var n=0; a.entries.forEach(function(e){ if(!isAnchor(e) && e.date && amtKey(e) && !COPYMATCH[e.id]) n++; });
   return n;
 }
 
@@ -6274,7 +6368,7 @@ function openCopyPicker(id){
   var pool=[];
   S.accounts.forEach(function(a){
     if(isMirror(a) || !canSeeAccount(a.id)) return;
-    a.entries.forEach(function(x){ if(!isAnchor(x) && Number(x.amount)) pool.push({e:x, a:a, dd:dayDiff(dayKey(x))}); });
+    a.entries.forEach(function(x){ if(!isAnchor(x) && hasMoney(x)) pool.push({e:x, a:a, dd:dayDiff(dayKey(x))}); });
   });
   openModal('<header><div><h3>Where was this copied?</h3><p id="cpk-sub"></p></div><button class="tbtn" data-close>✕</button></header>'+
     '<div class="body" style="padding-top:12px">'+
@@ -6314,7 +6408,7 @@ function openCopyPicker(id){
         '<span class="cpk-d">'+esc(fmtDateShort(x.date))+'</span>'+
         '<span class="cpk-a">'+esc(o.a.name)+'</span>'+
         '<span class="cpk-t">'+esc(UP(x.details||""))+(tk?' <i>· already matched to another bank line</i>':'')+'</span>'+
-        '<span class="cpk-m num '+(Number(x.amount)<0?"neg":"pos")+'">'+esc(fmt(x.amount,o.a.currency))+'</span></label>';
+        '<span class="cpk-m num '+(amtNeg(x)?"neg":"pos")+'">'+esc(!Number(x.amount)&&isForeign(x)?fxText(x):fmt(x.amount,o.a.currency))+'</span></label>';
     }).join("")+(more?'<div class="hint" style="padding:8px 2px">Showing the closest 80 — search to narrow it down.</div>':'')
       : '<div class="hint" style="padding:10px 2px">Nothing close by. Search above — for the amount it went in as, or a word from its details.</div>';
     $$("#cpk-list [data-cpk]").forEach(function(c){
@@ -6347,6 +6441,301 @@ function openCopyPicker(id){
   };
   $("#cpk-none").onclick=function(){ save(["-"], "Marked: nothing to copy"); };
   $("#cpk-auto").onclick=function(){ save([], "Back to matching by date and amount"); };
+}
+
+
+/* ============================================== DOLLARS AND EUROS IN THE BANK
+   An account's bank money can be held in AED, USD and EUR. The ledger itself
+   stays in dirhams — "amount" is always the AED effect of an entry, so every
+   total, the running balance, Balances on a date, Versions and the bank-copy
+   tags keep working exactly as before. What a line did to the dollar or euro
+   balance is kept with the entry, in its tag (like the colour and the
+   reminder bell):
+
+     fx:EUR:69950            EUR 69,950 came in        (AED effect 0)
+     fx:USD:-5000            USD 5,000 went out        (AED effect 0)
+     fx:EUR:-69950,xr:4.3    an exchange: EUR 69,950 out, and the AED that
+                             came in is the entry's own amount, at 4.30
+
+   Cash is dirhams only. Nothing here needs a change to the Apps Script.   */
+var FX_CURS=["USD","EUR"];
+var FX_RE=/^fx:(USD|EUR):(-?\d+(?:\.\d+)?)$/;
+function fxOf(e){
+  var o={};
+  tagTokens(e).forEach(function(t){ var m=t.match(FX_RE); if(m) o[m[1]]=Math.round(((o[m[1]]||0)+Number(m[2]))*100)/100; });
+  return o;
+}
+function fxRateOf(e){ var t=tagTokens(e).filter(function(x){ return x.indexOf("xr:")===0; })[0]; return t?Number(t.slice(3))||0:0; }
+function isForeign(e){ return Object.keys(fxOf(e)).length>0; }
+function isExchange(e){ var k=Object.keys(fxOf(e)); return k.length>1 || (k.length===1 && Math.abs(Number(e.amount)||0)>=0.005); }
+function hasMoney(e){ return !!Number(e.amount) || isForeign(e); }
+function fxNum(v){ return String(Math.round((Number(v)||0)*100)/100); }
+/* the tag with the money part replaced — colour, bell, links all stay */
+function withFx(tag, map, rate){
+  var t=String(tag||"").split(",").map(function(x){ return x.trim(); })
+        .filter(function(x){ return x && !FX_RE.test(x) && x.indexOf("xr:")!==0; });
+  FX_CURS.forEach(function(c){ var v=Math.round((Number((map||{})[c])||0)*100)/100; if(v) t.push("fx:"+c+":"+fxNum(v)); });
+  if(rate && Object.keys(map||{}).some(function(c){ return Number(map[c]); })) t.push("xr:"+String(Math.round(rate*1e6)/1e6));
+  return t.join(",");
+}
+function fxScaleTag(tag, k){                    /* halve (or flip) the money part */
+  var e={tag:tag}, f=fxOf(e), out={};
+  Object.keys(f).forEach(function(c){ out[c]=f[c]*k; });
+  return withFx(tag, out, fxRateOf(e));
+}
+function fxHalvesTag(tag){                      /* a 50/50 split of a foreign line: two tags that add back up */
+  var e={tag:tag}, f=fxOf(e), a={}, b={};
+  Object.keys(f).forEach(function(c){ var h=halves(f[c]); a[c]=h[0]; b[c]=h[1]; });
+  return [withFx(tag,a,fxRateOf(e)), withFx(tag,b,fxRateOf(e))];
+}
+/* what a row says in the Total column */
+function fxText(e, cur){
+  var f=fxOf(e);
+  return FX_CURS.filter(function(c){ return f[c]; }).map(function(c){ return fmt(f[c],c,{plus:true}); }).join(" · ");
+}
+/* bank balances per currency (hidden lines count for nothing, as always) */
+function fxTotals(entries){
+  var o={USD:0,EUR:0};
+  (entries||[]).forEach(function(e){
+    if(isHidden(e)) return;
+    var f=fxOf(e); FX_CURS.forEach(function(c){ if(f[c]) o[c]=Math.round((o[c]+f[c])*100)/100; });
+  });
+  return o;
+}
+function fxHeld(o){ return FX_CURS.filter(function(c){ return Math.abs(o[c]||0)>=0.005; }); }
+/* the rate for the "≈ all in AED" figure: the dollar rate in the settings; for
+   euros, the settings if BASIL set one, otherwise the last exchange in the book */
+function fxAedRate(c){
+  if(c==="USD") return USD_RATE;
+  if(Number(CFG.eurRate)>0) return Number(CFG.eurRate);
+  var best=null;
+  S.accounts.forEach(function(a){ a.entries.forEach(function(e){
+    var f=fxOf(e), r=fxRateOf(e);
+    if(f.EUR && Number(e.amount) && r && Object.keys(f).length===1 && (!best || String(e.date)>String(best.date))) best={date:e.date, r:r};
+  }); });
+  return best ? best.r : 0;
+}
+function fxAllInAed(aed, o){
+  var t=Number(aed)||0, ok=true;
+  fxHeld(o).forEach(function(c){ var r=fxAedRate(c); if(!r) ok=false; else t+=o[c]*r; });
+  return ok ? t : null;
+}
+function fxRateNote(o){
+  return fxHeld(o).map(function(c){
+    var r=fxAedRate(c);
+    return c+" @ "+r+(c==="EUR" && !(Number(CFG.eurRate)>0) ? " (last exchange)" : "");
+  }).join(", ");
+}
+
+/* ---- the add row: which currency the bank line is in ---- */
+function curOn(){ var s=$("#f-cur"); return (s && $("#f-pay").value==="BANK") ? s.value : "AED"; }
+function curSync(){
+  var bank=$("#f-pay").value==="BANK", s=$("#f-cur");
+  if(!s) return;
+  s.style.display = bank ? "" : "none";
+  if(!bank) s.value="AED";
+  var foreign=curOn()!=="AED";
+  $("#usd-wrap").style.display = foreign ? "none" : "";
+  if(foreign && $("#f-usd").checked){ $("#f-usd").checked=false; }
+  $("#addrow").classList.toggle("fxon", foreign);
+  usdHint();
+}
+
+/* ---- set or change the currency of one line ---- */
+function openFxEdit(id){
+  var hit=entryIndex()[id]; if(!hit) return;
+  var e=hit.e, a=hit.a;
+  if(isExchange(e)) return openExchange(id);
+  if(!canWrite()) return;
+  var f=fxOf(e), cur=FX_CURS.filter(function(c){ return f[c]; })[0]||"AED";
+  var val=cur==="AED" ? Number(e.amount)||0 : f[cur];
+  openModal('<header><div><h3>Currency of this line</h3><p>'+esc(UP(e.details||""))+' · '+esc(fmtDate(e.date))+'</p></div><button class="tbtn" data-close>✕</button></header>'+
+    '<div class="body">'+
+      '<div class="fields" style="margin-top:0">'+
+        '<div class="field"><label>Held in</label><select id="fe-cur"><option>AED</option><option>USD</option><option>EUR</option></select></div>'+
+        '<div class="field"><label>Direction</label><div class="seg" id="fe-sign" style="height:34px"><button data-s="-1">OUT</button><button data-s="1">IN</button></div></div>'+
+        '<div class="field" style="flex:1 1 160px"><label>Amount</label><input id="fe-amt" inputmode="decimal" style="text-align:right;width:100%" value="'+esc(Math.abs(val)?String(Math.abs(val)):"")+'"></div>'+
+      '</div>'+
+      '<div class="hint" id="fe-note"></div>'+
+    '</div>'+
+    '<footer><button class="tbtn ghost" data-close>Cancel</button><button class="tbtn primary" id="fe-save">Save</button></footer>');
+  var sg=val<0?-1:1;
+  $("#fe-cur").value=cur;
+  function seg(){ $$("#fe-sign button").forEach(function(b){ b.classList.toggle("on", Number(b.dataset.s)===sg); }); note(); }
+  $$("#fe-sign button").forEach(function(b){ b.onclick=function(){ sg=Number(b.dataset.s); seg(); }; });
+  function note(){
+    var c=$("#fe-cur").value, n=parseAmount($("#fe-amt").value), msg="";
+    if(isNaN(n)) n=0;
+    var newAed = c==="AED" ? sg*Math.abs(n) : 0, d=newAed-(Number(e.amount)||0);
+    if(c!=="AED") msg="Kept in the "+c+" bank balance — it does not count in the AED balance. Bank only.";
+    else msg="A normal dirham line.";
+    if(Math.abs(d)>=0.005) msg+=' The AED balance of '+esc(a.name)+' changes by <b>'+esc(fmt(d,"AED",{plus:true}))+'</b>.';
+    $("#fe-note").innerHTML=msg;
+  }
+  $("#fe-cur").onchange=note; $("#fe-amt").oninput=note; seg();
+  $("#fe-save").onclick=function(){
+    var c=$("#fe-cur").value, n=parseAmount($("#fe-amt").value);
+    if(isNaN(n)) return toast("Enter an amount");
+    var v=sg*Math.abs(n), map={};
+    if(c!=="AED") map[c]=v;
+    var newAmt = c==="AED" ? v : 0;
+    var newTag = withFx(e.tag, map, 0);
+    var de=DB.entries[e.id];
+    if(Math.abs(newAmt-(Number(e.amount)||0))>=0.005){
+      if(de){ de.amount=newAmt; de.updatedBy=AUTH.user; de.updatedAt=new Date().toISOString(); }
+      op({t:"update", id:e.id, field:"amount", val:newAmt, old:e.amount});
+    }
+    if(newTag!==String(e.tag||"")){
+      if(de) de.tag=newTag;
+      op({t:"update", id:e.id, field:"tag", val:newTag});
+    }
+    if(c!=="AED" && de && String(de.payBy).toUpperCase()!=="BANK"){ de.payBy="BANK"; op({t:"update", id:e.id, field:"payBy", val:"BANK"}); }
+    closeModal(); rebuild(); renderAll(); toast(c==="AED" ? "Now in AED" : "Now in "+c);
+  };
+}
+
+/* ---- exchanging one currency for another, at the rate you got ---- */
+function fxOrder(c){ return {EUR:3, USD:2, AED:1}[c]||0; }
+function openExchange(editId){
+  if(!canWrite()) return;
+  if(isAll()||isCars()) return toast("Open an account first");
+  var a=acct(), ed=editId ? entryIndex()[editId] : null, e0=ed?ed.e:null;
+  var pre={from:"EUR", to:"AED", fa:"", ta:"", date:todayISO(), det:""};
+  if(e0){
+    var f=fxOf(e0), legs=[];
+    FX_CURS.forEach(function(c){ if(f[c]) legs.push({c:c, v:f[c]}); });
+    if(Number(e0.amount)) legs.push({c:"AED", v:Number(e0.amount)});
+    var out=legs.filter(function(l){ return l.v<0; })[0], inn=legs.filter(function(l){ return l.v>0; })[0];
+    if(out&&inn){ pre={from:out.c, to:inn.c, fa:String(-out.v), ta:String(inn.v), date:e0.date||todayISO(), det:e0.details||""}; }
+  }
+  var held=fxTotals(a.entries), aedBank=totals(a).bank;
+  function have(c){ return c==="AED" ? aedBank : held[c]||0; }
+  var opts=["AED","USD","EUR"].map(function(c){ return '<option>'+c+'</option>'; }).join("");
+  openModal('<header><div><h3>'+(e0?"Change exchange":"Exchange currency")+'</h3><p>'+esc(a.name)+' · bank</p></div><button class="tbtn" data-close>✕</button></header>'+
+    '<div class="body">'+
+      '<div class="fx-row"><div class="field"><label>From</label><select id="ex-from">'+opts+'</select></div>'+
+        '<div class="field" style="flex:1 1 150px"><label>Amount out</label><input id="ex-fa" inputmode="decimal" data-autofocus></div>'+
+        '<div class="hint fx-have" id="ex-have"></div></div>'+
+      '<div class="fx-row"><div class="field"><label>To</label><select id="ex-to">'+opts+'</select></div>'+
+        '<div class="field" style="flex:1 1 150px"><label>Amount in</label><input id="ex-ta" inputmode="decimal"></div></div>'+
+      '<div class="fx-row"><div class="field" style="flex:1 1 220px"><label id="ex-rl">Rate</label><input id="ex-rate" inputmode="decimal"></div>'+
+        '<div class="field"><label>Date</label><input id="ex-date" type="date"></div></div>'+
+      '<div class="field" style="margin-top:10px"><label>Details</label><input id="ex-det" style="width:100%;text-transform:uppercase"></div>'+
+      '<div class="hint" id="ex-note" style="margin-top:10px"></div>'+
+    '</div>'+
+    '<footer>'+(e0?'<span class="hint" style="margin-right:auto">To undo it completely, delete the line</span>':'')+
+      '<button class="tbtn ghost" data-close>Cancel</button><button class="tbtn primary" id="ex-save">'+(e0?"Save":"Exchange")+'</button></footer>');
+  $("#ex-from").value=pre.from; $("#ex-to").value=pre.to; $("#ex-fa").value=pre.fa; $("#ex-ta").value=pre.ta;
+  $("#ex-date").value=pre.date; $("#ex-det").value=pre.det;
+  var autoDet=!pre.det || /^EXCHANGE [A-Z]{3} [\d,.]+ TO [A-Z]{3} [\d,.]+ @ [\d.]+$/.test(pre.det), last="fa";   /* our own wording keeps up with the numbers */
+  function num(id){ var n=parseAmount($(id).value); return isNaN(n)?0:Math.abs(n); }
+  function pair(){ var f=$("#ex-from").value, t=$("#ex-to").value; return fxOrder(f)>=fxOrder(t) ? {base:f, quote:t, flip:false} : {base:t, quote:f, flip:true}; }
+  /* the rate reads the usual way round: 1 EUR = 4.30 AED, 1 USD = 3.67 AED, 1 EUR = 1.08 USD */
+  function rateOf(fa,ta){ var p=pair(); if(!fa||!ta) return 0; return p.flip ? fa/ta : ta/fa; }
+  function amtFromRate(fa,r){ var p=pair(); return p.flip ? fa/r : fa*r; }
+  function r2(v){ return Math.round(v*100)/100; }
+  function sync(src){
+    var f=$("#ex-from").value, t=$("#ex-to").value, p=pair();
+    $("#ex-rl").textContent="Rate — 1 "+p.base+" = ? "+p.quote;
+    var fa=num("#ex-fa"), ta=num("#ex-ta"), r=parseFloat($("#ex-rate").value);
+    if(src==="rate" && fa && r>0) $("#ex-ta").value=String(r2(amtFromRate(fa,r)));
+    else if((src==="fa"||src==="ta") && fa && ta) $("#ex-rate").value=String(Math.round(rateOf(fa,ta)*1e6)/1e6);
+    else if(src==="fa" && fa && r>0 && !ta) $("#ex-ta").value=String(r2(amtFromRate(fa,r)));
+    fa=num("#ex-fa"); ta=num("#ex-ta");
+    var h=have(f)+(e0 && f===pre.from ? Number(pre.fa)||0 : 0);
+    $("#ex-have").innerHTML="In the bank: "+esc(fmt(h,f));
+    if(autoDet && fa && ta) $("#ex-det").value="EXCHANGE "+f+" "+r2(fa).toLocaleString("en-US")+" TO "+t+" "+r2(ta).toLocaleString("en-US")+" @ "+(Math.round(rateOf(fa,ta)*10000)/10000);
+    var n="";
+    if(f===t) n='<b style="color:var(--neg)">Pick two different currencies.</b>';
+    else if(fa && ta){
+      n=esc(f)+' bank balance <b>'+esc(fmt(-fa,f))+'</b> · '+esc(t)+' bank balance <b>'+esc(fmt(ta,t,{plus:true}))+'</b>';
+      if(fa>h+0.005) n+=' · <b style="color:var(--warn,#b45309)">more than the '+esc(f)+' in the bank</b>';
+    }
+    $("#ex-note").innerHTML=n;
+  }
+  $("#ex-fa").oninput=function(){ last="fa"; sync("fa"); };
+  $("#ex-ta").oninput=function(){ last="ta"; sync("ta"); };
+  $("#ex-rate").oninput=function(){ sync("rate"); };
+  $("#ex-det").oninput=function(){ autoDet=false; };
+  $("#ex-from").onchange=$("#ex-to").onchange=function(){ $("#ex-rate").value=""; sync(num("#ex-ta")?"fa":"x"); };
+  if(pre.fa && pre.ta) $("#ex-rate").value=String(Math.round(rateOf(Number(pre.fa),Number(pre.ta))*1e6)/1e6);
+  sync("x");
+  $("#ex-save").onclick=function(){
+    var f=$("#ex-from").value, t=$("#ex-to").value, fa=r2(num("#ex-fa")), ta=r2(num("#ex-ta"));
+    if(f===t) return toast("Pick two different currencies");
+    if(!fa||!ta) return toast("Fill in the amount out and the amount in (or the rate)");
+    var map={}, aed=0;
+    if(f==="AED") aed-=fa; else map[f]=-fa;
+    if(t==="AED") aed+=ta; else map[t]=ta;
+    var rate=rateOf(fa,ta);
+    var det=UP($("#ex-det").value.trim()) || ("EXCHANGE "+f+" TO "+t);
+    var date=$("#ex-date").value||todayISO();
+    if(e0){
+      var de=DB.entries[e0.id], tag=withFx(e0.tag, map, rate);
+      var ch=[["amount",aed],["tag",tag],["details",det],["date",date],["payBy","BANK"]];
+      ch.forEach(function(c){
+        var old=c[0]==="amount"?Number(e0.amount)||0:String(e0[c[0]]==null?"":e0[c[0]]);
+        if(c[0]==="amount" ? Math.abs(old-c[1])<0.005 : old===c[1]) return;
+        if(de){ de[c[0]]=c[1]; de.updatedBy=AUTH.user; de.updatedAt=new Date().toISOString(); }
+        op({t:"update", id:e0.id, field:c[0], val:c[1], old:old});
+      });
+    } else {
+      var e={id:uid(), accountId:a.id, date:date, details:det, payBy:"BANK", amount:aed, tag:withFx("", map, rate)};
+      var min=a.entries.reduce(function(m,x){return Math.min(m,x.pos);},0)-1;
+      DB.entries[e.id]=Object.assign({pos:min, deleted:"", createdBy:AUTH.user, createdAt:new Date().toISOString(), updatedBy:AUTH.user, updatedAt:new Date().toISOString()}, e);
+      op({t:"addEntry", e:e});
+    }
+    closeModal(); rebuild(); renderAll();
+    toast((e0?"Exchange changed — ":"Exchanged ")+fmt(fa,f)+" → "+fmt(ta,t));
+  };
+}
+
+/* ---- old lines that were really euros or dollars, kept at AED 0 ----
+   e.g. "AMIN (EURO 69950)" with an amount of 0. Offered, never done by itself. */
+function fxGuess(e){
+  if(Math.abs(Number(e.amount)||0)>=0.005 || isForeign(e) || isAnchor(e)) return null;
+  var d=String(e.details||"").toUpperCase(), m, c=null, v=0;
+  if((m=d.match(/(?:EURO?S?|€)\s*([\d][\d,]*(?:\.\d+)?)/)) || (m=d.match(/([\d][\d,]*(?:\.\d+)?)\s*(?:EURO?S?|€)/))) { c="EUR"; v=m[1]; }
+  else if((m=d.match(/(?:\$|USD)\s*([\d][\d,]*(?:\.\d+)?)/)) || (m=d.match(/([\d][\d,]*(?:\.\d+)?)\s*(?:\$|USD)/))) { c="USD"; v=m[1]; }
+  else if(/\b(USD|EUR)\b/.test(d)){
+    var n=(d.match(/([\d][\d,]*(?:\.\d+)?)/)||[])[1];
+    if(n){ c=/\bUSD\b/.test(d)?"USD":"EUR"; v=n; }
+  }
+  if(!c) return null;
+  v=Number(String(v).replace(/,/g,"")); if(!(v>0)) return null;
+  var out=/^(TO |PAID|PAYMENT TO|SENT|TRANSFER TO|EXCHANGE)/.test(d.trim());
+  return {cur:c, v:out?-v:v};
+}
+function fxGuesses(a){ return (a.entries||[]).map(function(e){ var g=fxGuess(e); return g?{e:e,g:g}:null; }).filter(Boolean); }
+function openFxReview(){
+  if(!canWrite()) return;
+  var a=acct(), list=fxGuesses(a); if(!list.length) return;
+  var sgn={}; list.forEach(function(o){ sgn[o.e.id]=o.g.v<0?-1:1; });
+  openModal('<header><div><h3>Lines that look like euros or dollars</h3><p>'+esc(a.name)+' · they are in the book at AED 0</p></div><button class="tbtn" data-close>✕</button></header>'+
+    '<div class="body"><div class="hint" style="margin-bottom:8px">Tick the ones to keep as foreign money in the bank. Check IN or OUT — it is a guess from the wording.</div>'+
+    list.map(function(o){
+      var e=o.e;
+      return '<div class="fxr"><label><input type="checkbox" data-fxr="'+e.id+'" checked> <span class="d">'+esc(fmtDateShort(e.date))+'</span> '+esc(UP(e.details||""))+'</label>'+
+        '<span class="seg fxs" data-fxs="'+e.id+'"><button data-s="-1">OUT</button><button data-s="1">IN</button></span>'+
+        '<b class="num">'+esc(o.g.cur)+' '+Math.abs(o.g.v).toLocaleString("en-US",{minimumFractionDigits:2})+'</b></div>';
+    }).join("")+'</div>'+
+    '<footer><button class="tbtn ghost" data-close>Not now</button><button class="tbtn primary" id="fxr-go">Keep as foreign money</button></footer>');
+  function draw(){ $$("[data-fxs]").forEach(function(s){ $$("button",s).forEach(function(b){ b.classList.toggle("on", Number(b.dataset.s)===sgn[s.dataset.fxs]); }); }); }
+  $$("[data-fxs] button").forEach(function(b){ b.onclick=function(){ sgn[b.parentNode.dataset.fxs]=Number(b.dataset.s); draw(); }; });
+  draw();
+  $("#fxr-go").onclick=function(){
+    var n=0;
+    list.forEach(function(o){
+      var box=$('[data-fxr="'+o.e.id+'"]'); if(!box||!box.checked) return;
+      var map={}; map[o.g.cur]=sgn[o.e.id]*Math.abs(o.g.v);
+      var tag=withFx(o.e.tag, map, 0), de=DB.entries[o.e.id];
+      if(de) de.tag=tag;
+      op({t:"update", id:o.e.id, field:"tag", val:tag});
+      if(de && String(de.payBy).toUpperCase()!=="BANK"){ de.payBy="BANK"; op({t:"update", id:o.e.id, field:"payBy", val:"BANK"}); }
+      n++;
+    });
+    closeModal(); rebuild(); renderAll(); if(n) toast(n+" line"+(n===1?"":"s")+" now kept in foreign currency");
+  };
 }
 
 /* the dollar figure under a dirham balance */
@@ -6660,6 +7049,7 @@ function openAdmin(resume){
   function drawMoney(){
     return '<div class="fields" style="margin-top:0">'+
       '<div class="field"><label>Dollar rate</label><input id="ad-rate" inputmode="decimal" value="'+esc(String(draft.usdRate))+'" style="text-align:right"></div>'+
+      '<div class="field"><label>Euro rate (≈ totals)</label><input id="ad-eur" inputmode="decimal" value="'+esc(draft.eurRate?String(draft.eurRate):"")+'" placeholder="last exchange" style="text-align:right;width:120px"></div>'+
       '<div class="field" style="flex:1 1 240px"><label>Accounts left out of the ALL total</label>'+
         '<input id="ad-excl" value="'+esc(draft.excludeFromAll||"")+'" style="width:100%" placeholder="CASH"></div>'+
       '<div class="field"><label>Split option — first account</label><select id="ad-sp0">'+
@@ -6852,6 +7242,7 @@ function openAdmin(resume){
     });
 
     if($("#ad-rate")) $("#ad-rate").oninput=function(){ var n=parseFloat(this.value); if(!isNaN(n)&&n>0){ draft.usdRate=n; touch("Rate "+n); } };
+    if($("#ad-eur")) $("#ad-eur").oninput=function(){ var n=parseFloat(this.value); draft.eurRate=(!isNaN(n)&&n>0)?n:0; touch(draft.eurRate?"Euro rate "+n:"Euro rate: the last exchange"); };
     if($("#ad-excl")) $("#ad-excl").oninput=function(){ draft.excludeFromAll=this.value.trim(); touch("ALL rule changed"); };
     if($("#ad-sp0")) $("#ad-sp0").onchange=function(){ draft.splitAccounts=[this.value, ($("#ad-sp1")||{}).value||""].filter(Boolean); touch("Split pair changed"); };
     if($("#ad-sp1")) $("#ad-sp1").onchange=function(){ draft.splitAccounts=[($("#ad-sp0")||{}).value||"", this.value].filter(Boolean); touch("Split pair changed"); };
@@ -7013,6 +7404,9 @@ function bind(){
   $("#f-amt").addEventListener("keydown",function(e){ if(e.key==="Enter") addEntry(); });
   $("#f-amt").addEventListener("input",usdHint);
   $("#f-usd").addEventListener("change",usdHint);
+  $("#f-pay").addEventListener("change",curSync);
+  $("#f-cur").addEventListener("change",curSync);
+  curSync();
   $("#f-det").addEventListener("keydown",function(e){ if(e.key==="Enter") $("#f-amt").focus(); });
   $$("#seg button").forEach(function(b){ b.onclick=function(){ sign=+b.dataset.sign; $$("#seg button").forEach(function(x){x.classList.toggle("on",x===b);}); }; });
   $("#fab").onclick=function(){ isCars()?openCarSheet():openAddSheet(); };
@@ -7032,6 +7426,7 @@ function bind(){
   $("#sel-all-box").onclick=function(ev){ ev.stopPropagation(); selectAll(this.checked); };
   $("#btn-sort").onclick=sortByDate;
   $("#btn-print").onclick=function(){ window.print(); };
+  $("#btn-fx").onclick=function(){ openExchange(); };
   $("#btn-import").onclick=openImportChooser;
   $("#btn-export").onclick=openExport;
   $("#btn-accounts").onclick=openAccounts;
