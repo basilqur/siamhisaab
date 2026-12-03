@@ -486,6 +486,14 @@ body.cars-on #panel-reminders,body.cars-on #panel-tags{display:none}
 .plist{max-height:210px;overflow:auto}
 .pitem{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line-2);font-size:12.5px}
 .pitem .nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.xsig{font-size:12px;font-weight:800;color:var(--ink-3);letter-spacing:0}
+.xsec-ed{width:22px;height:22px;border-radius:6px;color:var(--ink-3);font-size:13px;line-height:1;display:inline-grid;place-items:center;margin-left:2px}
+.xsec-ed:hover{background:var(--line);color:var(--ink)}
+.xsec-new{width:100%;justify-content:center;border:1.5px dashed var(--line);color:var(--ink-3);height:38px;flex:0 0 auto}
+.xsec-new:hover{border-color:var(--accent);color:var(--accent)}
+.sx-opts{display:flex;flex-direction:column;gap:8px;font-size:13px}
+.sx-opts label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.tbtn.danger{color:var(--neg)}
 .pitem .am{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pitem .x,.pitem .ok{opacity:.35;color:var(--ink-3);font-size:15px;line-height:1;padding:3px 5px;border-radius:5px}
 .pitem:hover .x,.pitem:hover .ok{opacity:1}
@@ -1319,7 +1327,10 @@ function keepPlace(fn){
 /* ------------------------------------------------------------ merge state */
 function ingest(res){
   if(!res) return;
-  if(res.config) applyConfig(res.config);
+  /* A settings change of ours still on its way to the Sheet: an answer from
+     before it landed carries the old settings, and must not undo it on screen
+     (or be built on by the next change).                                    */
+  if(res.config && !Q.some(function(o){ return o.t==="config"; })) applyConfig(res.config);
   if(res.rev!=null) DB.rev=res.rev;
   if(res.since) DB.since=res.since;
   if(res.online) DB.online=res.online;
@@ -1340,6 +1351,7 @@ function ingest(res){
   if(res.audit && res.audit.length) DB.audit=res.audit;
   liveNoteFrom(res);
   rebuild(); cacheAll();
+  secCheckSaved(res);
   if(isEditing()){ RENDER_PENDING=true; return; }   /* the drawing can wait */
   renderAll();
   flashIds.forEach(function(id){
@@ -1375,7 +1387,7 @@ function rebuild(){
     .filter(function(a){ return !isTrue(a.deleted); })
     .sort(function(a,b){ return (Number(a.pos)||0)-(Number(b.pos)||0); });
   var byAcct={};
-  accs.forEach(function(a){ byAcct[a.id]={id:a.id,name:a.name,currency:a.currency||"AED",opening:Number(a.opening)||0,pos:a.pos,entries:[],recv:[],pay:[]}; });
+  accs.forEach(function(a){ byAcct[a.id]={id:a.id,name:a.name,currency:a.currency||"AED",opening:Number(a.opening)||0,pos:a.pos,entries:[],recv:[],pay:[],extra:{}}; });
   Object.keys(DB.entries).forEach(function(k){
     var e=DB.entries[k], a=byAcct[e.accountId]; if(!a) return;
     a.entries.push({id:e.id,accountId:e.accountId,date:e.date,details:e.details,payBy:e.payBy||"CASH",
@@ -1384,10 +1396,17 @@ function rebuild(){
   });
   Object.keys(DB.side).forEach(function(k){
     var s=DB.side[k], a=byAcct[s.accountId]; if(!a) return;
-    (s.kind==="pay"?a.pay:a.recv).push({id:s.id,name:s.name,amount:Number(s.amount)||0});
+    var sk=String(s.kind||"");
+    if(sk.indexOf("x:")===0){                         /* one of your own sections */
+      var sid=sk.slice(2); SIDEKIND[s.id]=sid;
+      (a.extra[sid]=a.extra[sid]||[]).push({id:s.id,name:s.name,amount:Number(s.amount)||0});
+      return;
+    }
+    (sk==="pay"?a.pay:a.recv).push({id:s.id,name:s.name,amount:Number(s.amount)||0});
   });
   accs.forEach(function(a){ byAcct[a.id].entries.sort(function(x,y){ return x.pos-y.pos; }); });
   S.accounts = accs.map(function(a){ return byAcct[a.id]; });
+  lsSet("sidekinds", SIDEKIND);
   if(S.activeId===CARS_ID && !can("cars")) S.activeId=ALL_ID;
   if(S.activeId!==ALL_ID && S.activeId!==CARS_ID &&
      (!S.activeId || !S.accounts.filter(function(a){return a.id===S.activeId && canSeeAccount(a.id);}).length))
@@ -1463,11 +1482,11 @@ function carTotals(list){
 function isTrue(v){ return v===true||v==="TRUE"||v==="true"||v===1||v==="1"; }
 function isAll(){ return S.activeId===ALL_ID; }
 function acct(){
-  if(isCars()) return {id:CARS_ID, name:"SARIM CARS", currency:"AED", opening:0, entries:[], recv:[], pay:[]};
-  if(isAll()) return {id:ALL_ID, name:"ALL ACCOUNTS", currency:mainCurrency(), opening:0, entries:[], recv:[], pay:[]};
+  if(isCars()) return {id:CARS_ID, name:"SARIM CARS", currency:"AED", opening:0, entries:[], recv:[], pay:[], extra:{}};
+  if(isAll()) return {id:ALL_ID, name:"ALL ACCOUNTS", currency:mainCurrency(), opening:0, entries:[], recv:[], pay:[], extra:{}};
   var a=S.accounts.filter(function(x){return x.id===S.activeId && canSeeAccount(x.id);})[0];
   if(!a) a=visibleAccounts()[0];
-  return a || {id:null,name:"—",currency:"AED",opening:0,entries:[],recv:[],pay:[]};
+  return a || {id:null,name:"—",currency:"AED",opening:0,entries:[],recv:[],pay:[],extra:{}};
 }
 function mainCurrency(){
   var count={},best="AED",n=0;
@@ -1857,7 +1876,7 @@ function totals(a){
     if(String(e.payBy||"").toUpperCase()==="BANK") bank+=v; else cash+=v;
   });
   var r=0,p=0; a.recv.forEach(function(x){r+=x.amount;}); a.pay.forEach(function(x){p+=x.amount;});
-  return {bal:bal,in:inn,out:out,cash:cash,bank:bank,recv:r,pay:p,n:a.entries.length,hidden:hidden,hiddenSum:hiddenSum};
+  return {bal:bal,in:inn,out:out,cash:cash,bank:bank,recv:r,pay:p,n:a.entries.length,hidden:hidden,hiddenSum:hiddenSum,xnet:extraNet(a)};
 }
 function anchorOf(a,kind){
   for(var i=0;i<a.entries.length;i++){
@@ -1982,14 +2001,14 @@ function renderTabs(){
   if($("#tab-add")) $("#tab-add").onclick=addAccount;
 }
 function allTotals(){
-  var t={bal:0,in:0,out:0,cash:0,bank:0,recv:0,pay:0,n:0,byCur:{}};
+  var t={bal:0,in:0,out:0,cash:0,bank:0,recv:0,pay:0,xnet:0,n:0,byCur:{}};
   S.accounts.forEach(function(a){
     if(!includedInAll(a)) return;
     var x=totals(a);
-    t.bal+=x.bal; t.in+=x.in; t.out+=x.out; t.cash+=x.cash; t.bank+=x.bank; t.recv+=x.recv; t.pay+=x.pay; t.n+=x.n;
+    t.bal+=x.bal; t.in+=x.in; t.out+=x.out; t.cash+=x.cash; t.bank+=x.bank; t.recv+=x.recv; t.pay+=x.pay; t.xnet+=x.xnet; t.n+=x.n;
     var c=a.currency||"AED";
-    if(!t.byCur[c]) t.byCur[c]={bal:0,recv:0,pay:0,n:0};
-    t.byCur[c].bal+=x.bal; t.byCur[c].recv+=x.recv; t.byCur[c].pay+=x.pay; t.byCur[c].n+=x.n;
+    if(!t.byCur[c]) t.byCur[c]={bal:0,recv:0,pay:0,xnet:0,n:0};
+    t.byCur[c].bal+=x.bal; t.byCur[c].recv+=x.recv; t.byCur[c].pay+=x.pay; t.byCur[c].xnet+=x.xnet; t.byCur[c].n+=x.n;
   });
   return t;
 }
@@ -2143,7 +2162,7 @@ function renderAllView(){
       var x=T.byCur[c];
       return '<div class="alltot"><div class="k">Total balance'+(curs.length>1?" — "+c:"")+'</div>'+
         '<div class="v num" style="color:'+(x.bal<0?"var(--neg)":"var(--pos)")+'">'+fmt(x.bal,c)+'</div>'+
-        '<div class="s">'+x.n+' entries · net position '+fmt(x.bal+x.recv-x.pay,c)+'</div></div>';
+        '<div class="s">'+x.n+' entries · net position '+fmt(x.bal+x.recv-x.pay+(x.xnet||0),c)+'</div></div>';
     }).join("")+
     '<div class="alltot"><div class="k">Receivable − payable</div><div class="v num">'+fmt(T.recv-T.pay,main)+'</div>'+
     '<div class="s">'+fmt(T.recv,main)+' owed to you · '+fmt(T.pay,main)+' you owe</div></div></div>';
@@ -2219,12 +2238,20 @@ function renderSide(){
   $("#panel-recv").querySelector(".padd").style.display = isAll()?"none":"";
   $("#panel-pay").querySelector(".padd").style.display = isAll()?"none":"";
 
-  var net2=t.bal+t.recv-t.pay;
+  var net2=t.bal+t.recv-t.pay+(t.xnet||0), xlines="";
+  sections().forEach(function(sec){
+    var sg=secSign(sec); if(!sg) return;
+    var v=0; secAccounts(sec).forEach(function(x){ if(secShown(sec,x.id)) v+=secSum(x,sec); });
+    if(!isAll() && !secShown(sec,a.id)) return;
+    if(!v && isAll()) return;
+    xlines+=kv((sg>0?"+ ":"− ")+esc(sec.name),fmt(v,cur));
+  });
   $("#position").innerHTML =
-    kv(isAll()?"All balances":"Ledger balance",fmt(t.bal,cur))+kv("+ Receivable",fmt(t.recv,cur))+kv("− Payable",fmt(t.pay,cur))+
+    kv(isAll()?"All balances":"Ledger balance",fmt(t.bal,cur))+kv("+ Receivable",fmt(t.recv,cur))+kv("− Payable",fmt(t.pay,cur))+xlines+
     '<div class="kv" style="background:var(--panel-2)"><span style="color:var(--ink)">Net position</span><b class="num" style="color:'+(net2<0?"var(--neg)":"var(--pos)")+'">'+fmt(net2,cur)+'</b></div>';
   function kv(k,v){ return '<div class="kv"><span>'+k+'</span><b class="num">'+v+'</b></div>'; }
 
+  renderSections();
   renderReminders();
   $("#legend").innerHTML=TAGS.map(function(t2){
     return '<span class="lg" data-tag="'+t2.id+'" title="Double-click to rename on this device"><i style="background:'+t2.color+'"></i>'+esc(tagLabel(t2.id))+'</span>';
@@ -2274,11 +2301,14 @@ function auditLine(r){
     case "ACCOUNT_ADD": return "created the account <b>"+esc(r.newValue)+"</b>";
     case "ACCOUNT_DEL": return "deleted the account <b>"+esc(r.oldValue)+"</b>";
     case "ACCOUNT_EDIT":return "changed account <b>"+esc(r.field)+"</b> from <span class='old'>"+esc(r.oldValue)+"</span> to <span class='new'>"+esc(r.newValue)+"</span>";
-    case "RECEIVABLE_ADD": return "added a receivable"+acc+" — "+esc(r.note)+" ("+esc(r.newValue)+")";
+    case "RECEIVABLE_ADD": { var xs=secById(SIDEKIND[r.entryId]); if(xs||SIDEKIND[r.entryId]) return "added to <b>"+esc(xs?xs.name:"a section")+"</b>"+acc+" — "+esc(r.note)+" ("+esc(r.newValue)+")"; }
+      return "added a receivable"+acc+" — "+esc(r.note)+" ("+esc(r.newValue)+")";
     case "PAYABLE_ADD":    return "added a payable"+acc+" — "+esc(r.note)+" ("+esc(r.newValue)+")";
-    case "RECEIVABLE_SETTLED": return "marked <b>"+esc(r.note)+"</b> as received"+acc;
+    case "RECEIVABLE_SETTLED": { var xs2=secById(SIDEKIND[r.entryId]); if(xs2||SIDEKIND[r.entryId]) return "settled <b>"+esc(r.note)+"</b> from "+esc(xs2?xs2.name:"a section")+acc; }
+      return "marked <b>"+esc(r.note)+"</b> as received"+acc;
     case "PAYABLE_SETTLED":    return "marked <b>"+esc(r.note)+"</b> as paid"+acc;
-    case "RECEIVABLE_REMOVED": return "removed the receivable <b>"+esc(r.note)+"</b>"+acc;
+    case "RECEIVABLE_REMOVED": { var xs3=secById(SIDEKIND[r.entryId]); if(xs3||SIDEKIND[r.entryId]) return "removed <b>"+esc(r.note)+"</b> from "+esc(xs3?xs3.name:"a section")+acc; }
+      return "removed the receivable <b>"+esc(r.note)+"</b>"+acc;
     case "PAYABLE_REMOVED":    return "removed the payable <b>"+esc(r.note)+"</b>"+acc;
     case "LOGIN":   return "signed in";
     case "VERSION_NAMED": return "named a version <b>\u201c"+esc(r.note||"")+"\u201d</b>";
@@ -2677,9 +2707,11 @@ function commitDrag(id){
 var PANELS=["activity","reminders","recv","pay","position","tags"];
 function applyPanelOrder(){
   var side=$("#side"); if(!side) return;
-  var order=(S.panelOrder&&S.panelOrder.length?S.panelOrder.slice():PANELS.slice());
-  PANELS.forEach(function(p){ if(order.indexOf(p)<0) order.push(p); });
-  order=order.filter(function(p){ return PANELS.indexOf(p)>-1; });
+  var known=PANELS.slice();
+  sections().forEach(function(sec){ known.splice(known.indexOf("position"),0,"x-"+sec.id); });   /* new ones just above Position */
+  var order=(S.panelOrder&&S.panelOrder.length?S.panelOrder.slice():known.slice());
+  known.forEach(function(p,i){ if(order.indexOf(p)<0){ var nx=known[i+1]; var at=nx?order.indexOf(nx):-1; if(at<0) order.push(p); else order.splice(at,0,p); } });
+  order=order.filter(function(p){ return known.indexOf(p)>-1; });
   order.forEach(function(p){ var el=$("#panel-"+p); if(el) side.appendChild(el); });
   S.panelOrder=order;
 }
@@ -5857,6 +5889,194 @@ function addEntry(){
   if($("#addrow").parentNode.id==="add-host"){ closeModal(); toast(msg); }
   else { $("#f-det").focus(); $("#tablewrap").scrollTop=0; if(wasUsd) toast(msg); }
 }
+
+/* ========================================================= YOUR OWN SECTIONS
+   Panels like Receivable and Payable, with names you choose — "LOANS",
+   "DEPOSITS HELD", "TO CHASE". BASIL makes them; everyone can add lines to
+   them, just like a receivable. Each one either adds to the Position (like
+   Receivable), takes away from it (like Payable), or is just a list that
+   counts for nothing. A section can live in one account or in all of them.
+
+   The section names are kept in the settings; the lines are kept in the SIDE
+   tab of the Sheet next to receivables and payables, marked with the section
+   they belong to.                                                          */
+var SIDEKIND = lsGet("sidekinds",{}) || {};      /* side line id → its section, so the activity feed can name it */
+var SEC_PENDING = {};                             /* lines we just added — checked when the Sheet sends them back */
+function sections(){ return (CFG.sections||[]).filter(function(s){ return s && s.id && s.name; }); }
+function secById(id){ return sections().filter(function(s){ return s.id===id; })[0]||null; }
+function secSign(sec){ return sec.sign==="-" ? -1 : (sec.sign==="0" ? 0 : 1); }
+function secShown(sec, accId){ return !sec.accounts || sec.accounts==="all" || (sec.accounts||[]).indexOf(accId)>-1; }
+function secItems(a, sec){ return ((a&&a.extra)||{})[sec.id]||[]; }
+function secSum(a, sec){ var n=0; secItems(a,sec).forEach(function(x){ n+=Math.abs(Number(x.amount)||0); }); return n; }
+/* what the sections add to (or take from) an account's net position */
+function extraNet(a){
+  var n=0;
+  sections().forEach(function(sec){
+    var s=secSign(sec); if(!s || !secShown(sec, a.id)) return;
+    n+=s*secSum(a,sec);
+  });
+  return n;
+}
+function secAccounts(sec){
+  return isAll() ? visibleAccounts().filter(function(a){ return secShown(sec,a.id); }) : [acct()];
+}
+function secTotal(sec){ var n=0; secAccounts(sec).forEach(function(a){ n+=secSum(a,sec); }); return n; }
+var SEC_GRIP='<svg width="10" height="14" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="3" r="1.4"/><circle cx="8.5" cy="3" r="1.4"/><circle cx="3.5" cy="8" r="1.4"/><circle cx="8.5" cy="8" r="1.4"/><circle cx="3.5" cy="13" r="1.4"/><circle cx="8.5" cy="13" r="1.4"/></svg>';
+
+function renderSections(){
+  var side=$("#side"); if(!side) return;
+  var list=sections(), want={};
+  list.forEach(function(sec){ want["panel-x-"+sec.id]=1; });
+  $$("#side .panel.xsec").forEach(function(el){ if(!want[el.id]) el.remove(); });
+  var a=acct(), cur=a.currency, all=isAll();
+  list.forEach(function(sec){
+    var el=$("#panel-x-"+sec.id);
+    if(!el){
+      el=document.createElement("div"); el.className="panel xsec"; el.id="panel-x-"+sec.id;
+      var before=$("#panel-position");
+      if(before && before.parentNode===side) side.insertBefore(el, before); else side.appendChild(el);
+      applyPanelOrder();
+    }
+    var shown = all ? secAccounts(sec).some(function(x){ return secItems(x,sec).length; }) : (!isCars() && secShown(sec, a.id));
+    el.style.display = shown ? "" : "none";
+    if(!shown){ el.innerHTML=""; return; }
+    var s=secSign(sec), col = s>0 ? "var(--pos)" : (s<0 ? "var(--neg)" : "var(--ink)");
+    var rows=[];
+    secAccounts(sec).forEach(function(acc){ secItems(acc,sec).forEach(function(x){ rows.push({x:x, acc:acc}); }); });
+    var editing = el.querySelector("input:focus");               /* never wipe what someone is typing */
+    var keep = editing ? {id:editing.id, v:editing.value, n:$("#xn-"+sec.id)&&$("#xn-"+sec.id).value, am:$("#xa-"+sec.id)&&$("#xa-"+sec.id).value} : null;
+    el.innerHTML =
+      '<h4><button class="pgrip" data-pdrag="x-'+sec.id+'" title="Drag to reorder">'+SEC_GRIP+'</button>'+esc(sec.name)+
+        '<span class="xsig" title="'+(s>0?"Adds to the position":(s<0?"Taken off the position":"Not counted in the position"))+'">'+(s>0?"+":(s<0?"−":"·"))+'</span>'+
+        '<div class="spacer"></div><span class="tot" style="color:'+col+'">'+fmt(secTotal(sec),cur)+'</span>'+
+        (isAdmin()?'<button class="xsec-ed" data-secedit="'+sec.id+'" title="Rename, change or remove this section">⋯</button>':'')+'</h4>'+
+      '<div class="plist">'+(rows.length ? rows.map(function(o){
+        var x=o.x;
+        return '<div class="pitem"><span class="nm">'+esc(x.name)+(all?' <span style="color:var(--ink-3);font-size:11px">'+esc(o.acc.name)+'</span>':'')+'</span>'+
+          '<span class="am num" style="color:'+col+'">'+fmt(x.amount,o.acc.currency)+'</span>'+
+          (all?'':(s?'<button class="ok" data-xsec="'+sec.id+'" data-id="'+x.id+'" data-act="settle" title="'+(s>0?"Received":"Paid")+' — post to ledger">✓</button>':'')+
+          '<button class="x" data-xsec="'+sec.id+'" data-id="'+x.id+'" data-act="del" title="Remove">✕</button>')+'</div>';
+      }).join("") : '<div class="pitem" style="color:var(--ink-3)">Nothing here yet</div>')+'</div>'+
+      (all?'':'<div class="padd"><input id="xn-'+sec.id+'" placeholder="Name"><input class="a" id="xa-'+sec.id+'" inputmode="decimal" placeholder="0">'+
+        '<button data-xadd="'+sec.id+'">+</button></div>');
+    if(keep){ var n1=$("#xn-"+sec.id), a1=$("#xa-"+sec.id); if(n1) n1.value=keep.n||""; if(a1) a1.value=keep.am||""; var f=$("#"+keep.id); if(f) f.focus(); }
+    $$("button[data-xsec]",el).forEach(function(b){ b.onclick=function(){ secAction(b.dataset.xsec,b.dataset.id,b.dataset.act); }; });
+    var ab=$("button[data-xadd]",el); if(ab) ab.onclick=function(){ addSecItem(sec.id); };
+    ["xn-","xa-"].forEach(function(p){ var i=$("#"+p+sec.id); if(i) i.onkeydown=function(e){ if(e.key==="Enter") addSecItem(sec.id); }; });
+    var eb=$("button[data-secedit]",el); if(eb) eb.onclick=function(){ editSection(sec.id); };
+  });
+  var addb=$("#xsec-new");
+  if(isAdmin()){
+    if(!addb){
+      addb=document.createElement("button"); addb.id="xsec-new"; addb.className="tbtn ghost xsec-new";
+      addb.textContent="+ Add a section"; addb.onclick=function(){ editSection(null); };
+    }
+    side.appendChild(addb);
+    addb.style.display = isCars() ? "none" : "";
+  } else if(addb) addb.remove();
+}
+function addSecItem(secId){
+  if(!canWrite()) return;
+  if(isAll()) return toast("Open an account first");
+  var sec=secById(secId); if(!sec) return;
+  var a=acct(), n=$("#xn-"+secId), am=$("#xa-"+secId);
+  var name=UP(n.value.trim()), amt=parseAmount(am.value);
+  if(!name||isNaN(amt)) return toast("Name and amount, please");
+  var s={id:uid(), accountId:a.id, kind:"x:"+secId, name:name, amount:Math.abs(amt)};
+  DB.side[s.id]=Object.assign({deleted:""},s);
+  SEC_PENDING[s.id]="x:"+secId;
+  op({t:"side", op:"add", s:s});
+  n.value=""; am.value=""; n.focus();
+  rebuild(); renderSide(); renderStats();
+}
+function secAction(secId,id,act){
+  if(!canWrite()) return;
+  var sec=secById(secId), a=acct(); if(!sec) return;
+  var item=secItems(a,sec).filter(function(x){ return x.id===id; })[0]; if(!item) return;
+  if(act==="del" && !can("del")) return nope("You are not allowed to delete");
+  var s=secSign(sec);
+  if(act==="settle" && s){
+    var e={id:uid(), accountId:a.id, date:todayISO(),
+      details:UP((s>0?"RECEIVED FROM ":"PAID TO ")+item.name), payBy:"CASH",
+      amount: s>0?Math.abs(item.amount):-Math.abs(item.amount), tag:""};
+    var min=a.entries.reduce(function(m,x){return Math.min(m,x.pos);},0)-1;
+    DB.entries[e.id]=Object.assign({pos:min,deleted:"",createdBy:AUTH.user,createdAt:new Date().toISOString(),updatedBy:AUTH.user,updatedAt:new Date().toISOString()},e);
+    op({t:"addEntry", e:e});
+  }
+  delete DB.side[id];
+  op({t:"side", op:act==="settle"?"settle":"del", id:id});
+  rebuild(); renderAll();
+  toast(act==="settle"?"Posted to the ledger":"Removed");
+}
+/* the Sheet must keep the section on the line; if this Apps Script turned it
+   into a plain receivable, say so once rather than let it be counted wrong */
+function secCheckSaved(res){
+  ((res&&res.side)||[]).forEach(function(r){
+    if(!r || !SEC_PENDING[r.id]) return;
+    if(String(r.kind)!==SEC_PENDING[r.id])
+      toast("The Sheet saved that line as a receivable — send your Code.gs to Claude to fix the sections");
+    delete SEC_PENDING[r.id];
+  });
+}
+/* ---- the settings for one section (BASIL only) ---- */
+function saveSections(list, note){
+  if(!isAdmin()) return nope("Only an admin can change sections");
+  if(CFG._stripped || !(CFG.users||[]).length || CFG.users.some(function(u){ return !u.password; })){
+    toast("Open Admin settings and press Save changes once, then try again"); return false;
+  }
+  var cfg=JSON.parse(JSON.stringify(CFG));
+  delete cfg._stripped;
+  cfg.sections=list;
+  op({t:"config", cfg:cfg, what:"sections", note:note});
+  applyConfig(cfg);
+  rebuild(); renderAll();
+  return true;
+}
+function editSection(secId){
+  var sec=secId?secById(secId):null, a=acct();
+  var hereOk = !isAll() && !isCars();
+  var cur={name:sec?sec.name:"", sign:sec?(sec.sign||"+"):"+", accounts:sec?(sec.accounts||"all"):(hereOk?[a.id]:"all")};
+  var inAll = cur.accounts==="all";
+  var used=0; if(sec) S.accounts.forEach(function(x){ used+=secItems(x,sec).length; });
+  openModal('<header><div><h3>'+(sec?"Section: "+esc(sec.name):"New section")+'</h3><p>A panel like Receivable or Payable, with your own name</p></div><button class="tbtn" data-close>✕</button></header>'+
+    '<div class="body">'+
+      '<div class="field" style="margin-bottom:14px"><label>Name</label><input id="sx-name" data-autofocus maxlength="40" value="'+esc(cur.name)+'" placeholder="e.g. LOANS, DEPOSITS HELD, TO CHASE" style="text-transform:uppercase;width:100%"></div>'+
+      '<div class="field" style="margin-bottom:6px"><label>In the Position</label></div>'+
+      '<div class="sx-opts" id="sx-sign">'+
+        '<label><input type="radio" name="sx-sign" value="+" '+(cur.sign==="+"?"checked":"")+'> <b style="color:var(--pos)">Adds</b> — money coming to you, like Receivable</label>'+
+        '<label><input type="radio" name="sx-sign" value="-" '+(cur.sign==="-"?"checked":"")+'> <b style="color:var(--neg)">Takes away</b> — money you owe, like Payable</label>'+
+        '<label><input type="radio" name="sx-sign" value="0" '+(cur.sign==="0"?"checked":"")+'> <b>Just a list</b> — not counted anywhere</label>'+
+      '</div>'+
+      '<div class="field" style="margin:14px 0 6px"><label>Show it in</label></div>'+
+      '<div class="sx-opts">'+
+        (hereOk ? '<label><input type="radio" name="sx-where" value="here" '+(!inAll?"checked":"")+'> This account only — <b>'+esc(a.name)+'</b></label>'
+                : (!inAll ? '<label><input type="radio" name="sx-where" value="keep" checked> The accounts it is in now</label>' : ''))+
+        '<label><input type="radio" name="sx-where" value="all" '+(inAll?"checked":"")+'> Every account</label>'+
+      '</div>'+
+      (sec?'<div style="margin-top:18px;padding-top:12px;border-top:1px solid var(--line)"><button class="tbtn ghost danger" id="sx-del">Remove this section</button>'+
+        '<div class="hint" style="margin-top:6px">'+(used?'Its '+used+' line'+(used===1?'':'s')+' stay in the Sheet but will no longer be shown or counted.':'It is empty.')+'</div></div>':'')+
+    '</div>'+
+    '<footer><button class="tbtn ghost" data-close>Cancel</button><button class="tbtn primary" id="sx-save">'+(sec?"Save":"Add section")+'</button></footer>');
+  $("#sx-save").onclick=function(){
+    var name=UP($("#sx-name").value.trim()).slice(0,40);
+    if(!name) return toast("Give it a name");
+    var clash=sections().filter(function(x){ return x.name===name && (!sec || x.id!==sec.id); })[0];
+    if(clash) return toast("There is already a section called "+name);
+    if(["RECEIVABLE","PAYABLE","POSITION","ACTIVITY","REMINDERS"].indexOf(name)>-1) return toast("That name is taken by a built-in panel");
+    var sign=($("input[name=sx-sign]:checked")||{}).value||"+";
+    var where=($("input[name=sx-where]:checked")||{}).value||"all";
+    var accounts = where==="all" ? "all" : (where==="here" ? [a.id] : (sec ? sec.accounts : "all"));
+    var list=sections().map(function(x){ return Object.assign({},x); });
+    if(sec) list=list.map(function(x){ return x.id===sec.id ? {id:x.id, name:name, sign:sign, accounts:accounts} : x; });
+    else list.push({id:uid().slice(-8), name:name, sign:sign, accounts:accounts});
+    if(saveSections(list, sec?"changed the section "+name:"added the section "+name)){ closeModal(); toast(sec?"Section saved":"Section added — everyone will see it in a few seconds"); }
+  };
+  if($("#sx-del")) $("#sx-del").onclick=function(){
+    if(!confirm("Remove the section “"+sec.name+"”?"+(used?"\n\nIts "+used+" line"+(used===1?"":"s")+" stay in the Sheet but will not be shown or counted.":""))) return;
+    if(saveSections(sections().filter(function(x){ return x.id!==sec.id; }), "removed the section "+sec.name)){ closeModal(); toast("Section removed"); }
+  };
+}
+
 function sideAction(kind,id,act){
   var a=acct(), item=(kind==="recv"?a.recv:a.pay).filter(function(x){return x.id===id;})[0];
   if(!item) return;
