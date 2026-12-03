@@ -494,6 +494,15 @@ body.cars-on #panel-reminders,body.cars-on #panel-tags{display:none}
 .sx-opts{display:flex;flex-direction:column;gap:8px;font-size:13px}
 .sx-opts label{display:flex;align-items:center;gap:8px;cursor:pointer}
 .tbtn.danger{color:var(--neg)}
+.usd2{display:block;font-size:12px;font-weight:600;color:var(--ink-3);letter-spacing:0;margin-top:1px}
+.card.hero .usd2{font-size:13px}
+.cpy{float:right;margin:1px 0 0 10px;font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:1px 8px;border-radius:999px;white-space:nowrap;line-height:17px}
+.cpy.ok{color:var(--pos);background:color-mix(in srgb,var(--pos) 12%,transparent);cursor:pointer}
+.cpy.ok:hover{background:color-mix(in srgb,var(--pos) 22%,transparent)}
+.cpy.no{color:var(--warn,#b7791f);border:1px dashed color-mix(in srgb,var(--warn,#b7791f) 60%,transparent)}
+.cpyn{display:inline-block;margin-left:4px;font-size:10.5px;padding:0 6px;border-radius:999px;background:var(--warn,#b7791f);color:#fff}
+#footnote .lnk{cursor:pointer;color:var(--warn,#b7791f)}
+@media (max-width:760px){ .cpy{float:none;display:table;margin:0 0 4px;font-size:10px} }
 .pitem .am{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pitem .x,.pitem .ok{opacity:.35;color:var(--ink-3);font-size:15px;line-height:1;padding:3px 5px;border-radius:5px}
 .pitem:hover .x,.pitem:hover .ok{opacity:1}
@@ -1407,6 +1416,7 @@ function rebuild(){
   accs.forEach(function(a){ byAcct[a.id].entries.sort(function(x,y){ return x.pos-y.pos; }); });
   S.accounts = accs.map(function(a){ return byAcct[a.id]; });
   lsSet("sidekinds", SIDEKIND);
+  buildCopyMatch();
   if(S.activeId===CARS_ID && !can("cars")) S.activeId=ALL_ID;
   if(S.activeId!==ALL_ID && S.activeId!==CARS_ID &&
      (!S.activeId || !S.accounts.filter(function(a){return a.id===S.activeId && canSeeAccount(a.id);}).length))
@@ -1889,6 +1899,10 @@ function filtered(a){
   var q=ui.q.trim().toLowerCase();
   return a.entries.filter(function(e){
     if(ui.tag==="rem"){ if(!isRem(e)) return false; }
+    else if(ui.tag==="cp"||ui.tag==="ncp"){
+      if(isAnchor(e) || !e.date || !Number(e.amount)) return false;
+      if(!!COPYMATCH[e.id] !== (ui.tag==="cp")) return false;
+    }
     else if(ui.tag==="hide"){ if(!isHidden(e)) return false; }
     else if(ui.tag!=="all"){ var col=colourOf(e); if(ui.tag==="none"?!!col:col!==ui.tag) return false; }
     if(ui.payBy!=="all" && String(e.payBy||"").toUpperCase()!==ui.payBy) return false;
@@ -2031,10 +2045,10 @@ function renderStats(){
     var T=allTotals(), curs=Object.keys(T.byCur);
     var main=mainCurrency();
     $("#stats").innerHTML =
-      card("hero","All accounts — balance", fmt(T.byCur[main]?T.byCur[main].bal:T.bal, main), (T.bal<0?"neg":"pos"),
+      card("hero","All accounts — balance", fmt(T.byCur[main]?T.byCur[main].bal:T.bal, main)+usdOf(T.byCur[main]?T.byCur[main].bal:T.bal, main), (T.bal<0?"neg":"pos"),
            S.accounts.filter(includedInAll).length+" accounts · "+T.n+" entries")+
-      card("","Cash balance",fmt(T.cash,main),T.cash<0?"neg":"","all counted accounts")+
-      card("","Bank balance",fmt(T.bank,main),T.bank<0?"neg":"","all counted accounts")+
+      card("","Cash balance",fmt(T.cash,main)+usdOf(T.cash,main),T.cash<0?"neg":"","all counted accounts")+
+      card("","Bank balance",fmt(T.bank,main)+usdOf(T.bank,main),T.bank<0?"neg":"","all counted accounts")+
       card("","Receivable",fmt(T.recv,main),"pos","owed to you")+
       card("","Payable",fmt(T.pay,main),"neg","you owe");
     $("#brandsub").textContent=(AUTH.user?AUTH.user+" · ":"")+"All accounts";
@@ -2043,14 +2057,14 @@ function renderStats(){
   var t=totals(a);
   var ca=anchorOf(a,"CASH"), ba=anchorOf(a,"BANK");
   $("#stats").innerHTML =
-    card("hero", esc(a.name)+" — balance", fmt(t.bal,a.currency), t.bal<0?"neg":"pos",
+    card("hero", esc(a.name)+" — balance", fmt(t.bal,a.currency)+usdOf(t.bal,a.currency), t.bal<0?"neg":"pos",
          t.n+(t.n===1?" entry":" entries")+(a.opening?" · opening "+fmt(a.opening,a.currency):"")+
          (t.hidden?' · <b style="color:var(--ink-3)">'+t.hidden+" not counted</b>":""))+
     card("","Money in",fmt(t.in,a.currency),"pos","all credits")+
     card("","Money out",fmt(t.out,a.currency),"neg","all debits")+
-    card("","Cash balance",fmt(t.cash,a.currency),t.cash<0?"neg":"",
+    card("","Cash balance",fmt(t.cash,a.currency)+usdOf(t.cash,a.currency),t.cash<0?"neg":"",
          (ca?"opening "+fmt(ca.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='CASH'>set balance</span>")+
-    card("","Bank balance",fmt(t.bank,a.currency),t.bank<0?"neg":"",
+    card("","Bank balance",fmt(t.bank,a.currency)+usdOf(t.bank,a.currency),t.bank<0?"neg":"",
          (ba?"opening "+fmt(ba.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='BANK'>set balance</span>");
   $$("#stats [data-setbal]").forEach(function(b){ b.onclick=function(){ openBalances(S.activeId); }; });
   $("#brandsub").textContent=(AUTH.user?AUTH.user+" · ":"")+a.name;
@@ -2066,6 +2080,12 @@ function renderChips(){
   });
   if(anyRem) html+='<button class="chip '+(ui.tag==="rem"?"on":"")+'" data-tag="rem">🔔 Reminders</button>';
   if(anyHid) html+='<button class="chip '+(ui.tag==="hide"?"on":"")+'" data-tag="hide">Not counted</button>';
+  if(isMirror(acct()) && !isAll() && !isCars()){
+    var nc=notCopiedCount(acct());
+    html+='<button class="chip '+(ui.tag==="ncp"?"on":"")+'" data-tag="ncp" title="Bank lines with no entry of the same date and amount in another account">Not copied'+(nc?' <b class="cpyn">'+nc+'</b>':'')+'</button>';
+    html+='<button class="chip '+(ui.tag==="cp"?"on":"")+'" data-tag="cp">Copied</button>';
+  }
+  if(!isMirror(acct()) && (ui.tag==="cp"||ui.tag==="ncp")) ui.tag="all";
   if(Object.keys(used).length) html+='<button class="chip '+(ui.tag==="none"?"on":"")+'" data-tag="none">Untagged</button>';
   $("#tagchips").innerHTML=html;
   $$("#tagchips .chip").forEach(function(c){ c.onclick=function(){ ui.tag=c.dataset.tag; renderChips(); renderTable(); }; });
@@ -2086,7 +2106,7 @@ function renderTable(){
   $("#tablewrap").style.display="";
   $("#toolbar").style.display="";
   $("#addrow").style.display = isTouch() && !document.body.classList.contains("addopen") ? "none" : "";
-  var a=acct(), rows=filtered(a), off=filtersOn();
+  var a=acct(), rows=filtered(a), off=filtersOn(), mir=isMirror(a);
   var bal={}, run=Number(a.opening)||0;
   for(var i=a.entries.length-1;i>=0;i--){
     var ee=a.entries[i];
@@ -2100,12 +2120,14 @@ function renderTable(){
       (e.updatedAt&&e.updatedAt!==e.createdAt?"\nLast edit by "+(e.updatedBy||"?")+" · "+fmtWhen(e.updatedAt):"");
     var cls=[]; if(t) cls.push(t.cls); if(rem) cls.push("rem"); if(hid) cls.push("hid"); if(anc) cls.push("anch-row");
     if(PICK[e.id]) cls.push("picked");
+    if(FLASHTO[e.id] && FLASHTO[e.id]>Date.now()) cls.push("flash");
     if(isBlank) cls.push("blank");
     return '<tr data-id="'+e.id+'" title="'+esc(tip)+'" '+(t?'data-tag="'+col+'" ':'')+(cls.length?'class="'+cls.join(" ")+'"':'')+'>'+
       '<td class="c-sel"><input type="checkbox" data-pick="'+e.id+'" '+(PICK[e.id]?"checked":"")+'></td>'+
       '<td class="c-no num">'+(idx+1)+'</td>'+
       '<td class="c-date" data-field="date">'+(isBlank?"":esc(isTouch()?fmtDateShort(e.date):fmtDate(e.date)))+'</td>'+
       '<td class="c-det" data-field="details">'+(rem?BELL:"")+(anc?ANCH:"")+
+        (mir?copyChip(e,a):'')+
         (hid?'<button class="unhide" data-hide="'+e.id+'" title="Not counted — click to count it again">'+EYE+'</button>':'')+
         esc(UP(e.details))+'</td>'+
       '<td class="c-pay" data-field="payBy">'+(isBlank?"":'<span class="pill '+(String(e.payBy).toUpperCase()==="BANK"?"bank":"")+'">'+esc(e.payBy||"CASH")+'</span>')+'</td>'+
@@ -2144,8 +2166,10 @@ function renderTable(){
     ? '<b>'+rows.length+'</b> of '+a.entries.length+' shown · in <b class="num" style="color:var(--pos)">'+fmt(fin,a.currency)+'</b> · out <b class="num" style="color:var(--neg)">'+fmt(fout,a.currency)+'</b> · net <b class="num">'+fmt(ft,a.currency)+'</b>'
     : '<b>'+a.entries.length+'</b> '+(a.entries.length===1?'entry':'entries')+
       (totals(a).hidden?' · <b>'+totals(a).hidden+'</b> not counted ('+fmt(totals(a).hiddenSum,a.currency)+')':'')+
+      (mir?' · <span class="lnk" data-ncp="1"><b>'+notCopiedCount(a)+'</b> not copied to another account yet</span>':'')+
       ' · newest first · tap a cell to edit · hold the dots on the right and drag to move a row · '+(isTouch()?"long-press":"right-click")+' a row for more';
   if(!off){ var oc=$("#opening-cell"); if(oc){ oc.style.cursor="text"; oc.onclick=function(){ editOpening(oc); }; } }
+  var ncl=$("#footnote [data-ncp]"); if(ncl) ncl.onclick=function(){ ui.tag="ncp"; renderChips(); renderTable(); };
   syncSelAllBox();
 }
 function renderAllView(){
@@ -6077,6 +6101,101 @@ function editSection(secId){
   };
 }
 
+
+/* ====================================================== BANK COPIES ======
+   WIO BANK and FAB BANK are a straight copy of the real bank accounts: every
+   transaction goes in there first, and later each one is copied into the
+   account it belongs to. This finds, for every bank line, the copy in another
+   account — same day, same amount (the name is often different) — so a line
+   that was never copied stands out.
+
+   One copy answers for one bank line only: two APPLE 4.99 on the same day
+   need two copies. A 50/50 split (half in two accounts on the same day)
+   counts as copied too.                                                  */
+function isMirror(a){
+  if(!a || !a.id) return false;
+  var m=CFG.mirrorAccounts;
+  if(Object.prototype.toString.call(m)==="[object Array]") return m.indexOf(a.id)>-1;
+  return /(^|[^A-Z])BANK([^A-Z]|$)/i.test(String(a.name||""));       /* until BASIL picks: any account called "… BANK" */
+}
+var COPYMATCH={}, FLASHTO={};          /* row id → keep it lit until then, even through a redraw */
+function cents(v){ return Math.round(Math.abs(Number(v)||0)*100); }
+function buildCopyMatch(){
+  var out={}, mirrors=S.accounts.filter(isMirror);
+  if(!mirrors.length){ COPYMATCH=out; return; }
+  var pool={};
+  S.accounts.forEach(function(a){
+    if(isMirror(a)) return;
+    a.entries.forEach(function(e){
+      if(isAnchor(e) || !e.date || !Number(e.amount)) return;
+      var k=dayKey(e)+"|"+cents(e.amount);
+      (pool[k]=pool[k]||[]).push({e:e, a:a, used:false});
+    });
+  });
+  var lines=[];
+  mirrors.forEach(function(m){ m.entries.forEach(function(e){
+    if(isAnchor(e) || !e.date || !Number(e.amount)) return;
+    lines.push(e);
+  }); });
+  /* 1 — a single copy: same day, same amount; the same direction first */
+  lines.forEach(function(e){
+    var list=pool[dayKey(e)+"|"+cents(e.amount)]||[], sg=Number(e.amount)<0;
+    var hit=list.filter(function(x){ return !x.used && (Number(x.e.amount)<0)===sg; })[0] ||
+            list.filter(function(x){ return !x.used; })[0];
+    if(hit){ hit.used=true; out[e.id]=[hit]; }
+  });
+  /* 2 — split in half between two accounts */
+  lines.forEach(function(e){
+    if(out[e.id]) return;
+    var c=cents(e.amount); if(c<2) return;
+    var d=dayKey(e), lo=Math.floor(c/2), hi=Math.ceil(c/2), cand=[];
+    [lo,hi].filter(function(v,i,arr){ return arr.indexOf(v)===i; }).forEach(function(h){
+      (pool[d+"|"+h]||[]).forEach(function(x){ if(!x.used) cand.push(x); });
+    });
+    for(var i=0;i<cand.length;i++) for(var j=i+1;j<cand.length;j++){
+      var x=cand[i], y=cand[j];
+      if(x.a.id===y.a.id) continue;
+      if(Math.abs(cents(x.e.amount)+cents(y.e.amount)-c)>1) continue;
+      x.used=y.used=true; out[e.id]=[x,y]; return;
+    }
+  });
+  COPYMATCH=out;
+}
+function copyChip(e, a){
+  if(!isMirror(a) || isAnchor(e) || !e.date || !Number(e.amount)) return "";
+  var m=COPYMATCH[e.id];
+  if(!m) return '<span class="cpy no" title="No entry with this date and amount in any other account">not copied</span>';
+  var names=m.map(function(x){ return canSeeAccount(x.a.id) ? x.a.name : "another account"; });
+  var tip=m.map(function(x){
+    return (canSeeAccount(x.a.id)?x.a.name:"another account")+": "+UP(x.e.details||"")+" ("+fmt(x.e.amount,x.a.currency)+")";
+  }).join("\n");
+  return '<span class="cpy ok" data-cpygo="'+e.id+'" title="'+esc("Copied — "+(m.length>1?"split 50/50\n":"")+tip+(m.every(function(x){return canSeeAccount(x.a.id);})?"\nClick to go there":""))+'">'+
+    '→ '+esc(names.join(" + "))+'</span>';
+}
+function copyGo(id){
+  var m=COPYMATCH[id]; if(!m) return;
+  var t=m[0]; if(!canSeeAccount(t.a.id)) return;
+  saveScroll(); S.activeId=t.a.id; ui.tag="all"; ui.q=""; if($("#q")) $("#q").value=""; ui.month="all"; ui.payBy="all";
+  cacheAll(); renderAll();
+  setTimeout(function(){
+    var tr=$('#tbody tr[data-id="'+t.e.id+'"]');
+    FLASHTO[t.e.id]=Date.now()+2000;
+    if(tr){ tr.scrollIntoView({block:"center"}); tr.classList.add("flash"); }
+    setTimeout(function(){ delete FLASHTO[t.e.id]; var r=$('#tbody tr[data-id="'+t.e.id+'"]'); if(r) r.classList.remove("flash"); },2000);
+  },60);
+}
+function notCopiedCount(a){
+  if(!isMirror(a)) return 0;
+  var n=0; a.entries.forEach(function(e){ if(!isAnchor(e) && e.date && Number(e.amount) && !COPYMATCH[e.id]) n++; });
+  return n;
+}
+/* the dollar figure under a dirham balance */
+function usdOf(n, cur){
+  if(String(cur||"").toUpperCase()!=="AED") return "";
+  var v=(Number(n)||0)/USD_RATE;
+  return '<span class="usd2">'+(v<0?"-":"")+"$"+Math.abs(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})+'</span>';
+}
+
 function sideAction(kind,id,act){
   var a=acct(), item=(kind==="recv"?a.recv:a.pay).filter(function(x){return x.id===id;})[0];
   if(!item) return;
@@ -6349,19 +6468,27 @@ function openAdmin(resume){
   }
 
   /* ----------------------------------------------------------- accounts */
+  function draftMirror(a){
+    var m=draft.mirrorAccounts;
+    if(Object.prototype.toString.call(m)==="[object Array]") return m.indexOf(a.id)>-1;
+    return /(^|[^A-Z])BANK([^A-Z]|$)/i.test(String(a.name||""));
+  }
   function drawAccounts(){
     return '<p class="hint">Locking an account leaves it visible and readable but stops anyone '+
       '(including you) adding or changing entries in it — useful for a closed year.</p>'+
-      '<div class="adgrid" style="grid-template-columns:minmax(0,2fr) 78px minmax(90px,1fr) 72px">'+
+      '<p class="hint"><b>Bank copy</b> marks an account that mirrors a real bank (like WIO BANK): each line in it shows '+
+      'which account it was copied to, matched by date and amount, or "not copied".</p>'+
+      '<div class="adgrid" style="grid-template-columns:minmax(0,2fr) 70px minmax(90px,1fr) 64px 64px">'+
         '<div class="h">Account</div><div class="h end">Entries</div>'+
-        '<div class="h end">Balance</div><div class="h mid">Locked</div>'+
+        '<div class="h end">Balance</div><div class="h mid">Locked</div><div class="h mid">Bank copy</div>'+
         S.accounts.map(function(a){
           var t=totals(a);
           return '<div class="c"><b>'+esc(a.name)+'</b></div>'+
             '<div class="c end num">'+a.entries.length+'</div>'+
             '<div class="c end num">'+esc(fmt(t.bal,a.currency))+'</div>'+
             '<div class="c mid"><input type="checkbox" data-lock="'+a.id+'" '+
-            ((draft.lockedAccounts||[]).indexOf(a.id)>-1?"checked":"")+'></div>';
+            ((draft.lockedAccounts||[]).indexOf(a.id)>-1?"checked":"")+'></div>'+
+            '<div class="c mid"><input type="checkbox" data-mirror="'+a.id+'" '+(draftMirror(a)?"checked":"")+'></div>';
         }).join("")+
       '</div>'+
       '<div class="adcount">'+S.accounts.length+' accounts</div>'+
@@ -6544,6 +6671,16 @@ function openAdmin(resume){
       draft.enforce=this.checked;
       touch(this.checked?"The Sheet will enforce this too":"Browser-side hiding only"); draw();
     };
+    $$("#ad-body [data-mirror]").forEach(function(el){
+      el.onchange=function(){
+        if(Object.prototype.toString.call(draft.mirrorAccounts)!=="[object Array]")
+          draft.mirrorAccounts=S.accounts.filter(draftMirror).map(function(x){ return x.id; });
+        var i=draft.mirrorAccounts.indexOf(el.dataset.mirror);
+        if(el.checked && i<0) draft.mirrorAccounts.push(el.dataset.mirror);
+        if(!el.checked && i>-1) draft.mirrorAccounts.splice(i,1);
+        touch("Bank copy accounts changed");
+      };
+    });
     $$("#ad-body [data-lock]").forEach(function(el){
       el.onchange=function(){
         draft.lockedAccounts=draft.lockedAccounts||[];
@@ -6818,6 +6955,8 @@ function bind(){
     if(ev.target.closest("[data-drag]")) return;
     var mb=ev.target.closest(".rowmenu");
     if(mb){ var r=mb.getBoundingClientRect(); return openCtx(Math.max(8,r.left-210), r.bottom+4, mb.dataset.id); }
+    var cpg=ev.target.closest("[data-cpygo]");
+    if(cpg){ ev.stopPropagation(); return copyGo(cpg.dataset.cpygo); }
     var hb=ev.target.closest("[data-hide]");
     if(hb){ ev.stopPropagation(); return toggleHide([hb.dataset.hide]); }
     var cb=ev.target.closest("[data-pick]");
