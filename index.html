@@ -499,9 +499,18 @@ body.cars-on #panel-reminders,body.cars-on #panel-tags{display:none}
 .cpy{float:right;margin:1px 0 0 10px;font-size:10.5px;font-weight:700;letter-spacing:.02em;padding:1px 8px;border-radius:999px;white-space:nowrap;line-height:17px}
 .cpy.ok{color:var(--pos);background:color-mix(in srgb,var(--pos) 12%,transparent);cursor:pointer}
 .cpy.ok:hover{background:color-mix(in srgb,var(--pos) 22%,transparent)}
-.cpy.no{color:var(--warn,#b7791f);border:1px dashed color-mix(in srgb,var(--warn,#b7791f) 60%,transparent)}
+.cpy.na{color:var(--ink-3);border:1px dashed var(--line);cursor:pointer}
+.cpy.no{cursor:pointer;color:var(--warn,#b7791f);border:1px dashed color-mix(in srgb,var(--warn,#b7791f) 60%,transparent)}
 .cpyn{display:inline-block;margin-left:4px;font-size:10.5px;padding:0 6px;border-radius:999px;background:var(--warn,#b7791f);color:#fff}
 #footnote .lnk{cursor:pointer;color:var(--warn,#b7791f)}
+.cpk-row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-bottom:1px solid var(--line-2);font-size:12.5px;cursor:pointer;border-radius:6px}
+.cpk-row:hover{background:var(--panel-2)} .cpk-row.on{background:var(--accent-soft)}
+.cpk-row input{flex:none;width:16px;height:16px}
+.cpk-d{flex:none;width:74px;color:var(--ink-3);font-size:11.5px}
+.cpk-a{flex:none;width:110px;font-weight:700;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cpk-t{flex:1 1 auto;min-width:0;overflow-wrap:anywhere} .cpk-t i{color:var(--warn,#b7791f);font-style:normal;font-size:11px}
+.cpk-m{flex:none;font-weight:700;text-align:right;min-width:100px} .cpk-m.neg{color:var(--neg)} .cpk-m.pos{color:var(--pos)}
+@media (max-width:760px){ .cpk-row{flex-wrap:wrap;row-gap:2px} .cpk-d{width:auto} .cpk-a{width:auto;flex:1 1 auto} .cpk-m{min-width:0} .cpk-t{order:5;flex-basis:100%;padding-left:26px} }
 @media (max-width:760px){ .cpy{float:none;display:table;margin:0 0 4px;font-size:10px} }
 .pitem .am{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pitem .x,.pitem .ok{opacity:.35;color:var(--ink-3);font-size:15px;line-height:1;padding:3px 5px;border-radius:5px}
@@ -2308,6 +2317,13 @@ function auditLine(r){
     case "ADD":     return "added <b>"+esc(r.note||"an entry")+"</b> ("+esc(r.newValue)+")"+acc;
     case "EDIT":    return "changed <b>"+esc(r.field)+"</b>"+acc+" from <span class='old'>"+esc(r.oldValue)+"</span> to <span class='new'>"+esc(r.newValue)+"</span>"+what;
     case "TAG": {
+      var cpO=String(r.oldValue||"").split(",").filter(function(x){ return x.indexOf("cp:")===0; }).sort().join(),
+          cpN=String(r.newValue||"").split(",").filter(function(x){ return x.indexOf("cp:")===0; }).sort().join();
+      if(cpO!==cpN){
+        if(cpN==="cp:-") return "marked <b>"+esc(r.note||"an entry")+"</b> as nothing to copy"+acc;
+        if(!cpN) return "set <b>"+esc(r.note||"an entry")+"</b> back to automatic copy matching"+acc;
+        return "linked <b>"+esc(r.note||"an entry")+"</b> to where it was copied"+acc;
+      }
       var wasH=/(^|,)hide(,|$)/.test(String(r.oldValue||"")), isH=/(^|,)hide(,|$)/.test(String(r.newValue||""));
       if(!wasH && isH) return "left <b>"+esc(r.note||"an entry")+"</b> out of the totals"+acc;
       if(wasH && !isH) return "counted <b>"+esc(r.note||"an entry")+"</b> again"+acc;
@@ -2546,7 +2562,7 @@ function copyEntries(ids, toId){
   list.forEach(function(e,i){
     var p=base-list.length+i;
     var c={id:uid(), accountId:toId, date:e.date, details:UP(e.details), payBy:e.payBy,
-           amount:Number(e.amount)||0, tag:e.tag||""};
+           amount:Number(e.amount)||0, tag:noCp(e.tag)};
     DB.entries[c.id]=Object.assign({pos:p, deleted:"", createdBy:AUTH.user, createdAt:new Date().toISOString(),
       updatedBy:AUTH.user, updatedAt:new Date().toISOString()}, c);
     op({t:"addEntry", e:c});
@@ -3044,7 +3060,7 @@ function splitEntries(ids, copy){
     var h=halves(e.amount);
     pair.forEach(function(t,i){
       base[i]-=1;
-      var c={id:uid(), accountId:t.id, date:e.date, details:UP(e.details), payBy:e.payBy, amount:h[i], tag:e.tag};
+      var c={id:uid(), accountId:t.id, date:e.date, details:UP(e.details), payBy:e.payBy, amount:h[i], tag:noCp(e.tag)};
       DB.entries[c.id]=Object.assign({pos:base[i], deleted:"", createdBy:AUTH.user, createdAt:new Date().toISOString(),
         updatedBy:AUTH.user, updatedAt:new Date().toISOString()}, c);
       op({t:"addEntry", e:c});
@@ -4000,6 +4016,7 @@ function openCtx(x,y,id){
     '<button class="sw2 '+(!colourOf(e)?"on":"")+'" style="background:var(--panel-2);color:var(--ink-3);border:1px dashed var(--line)" data-tag="" title="No tag">✕</button></div>'+
     '<button class="ci" data-act="rem">'+(isRem(e)?"🔕 Remove from reminders":"🔔 Add to reminders")+'</button>'+
     '<button class="ci" data-act="hide">'+EYE+(isHidden(e)?" Count this entry again":" Leave out of the totals")+'</button>'+
+    (isMirror(acct())?'<button class="ci" data-act="cplink">🔗 Where was this copied?</button>':'')+
     (others.length?'<div class="lab">Send to another account</div><div class="wrap">'+
       '<div class="seg" id="ctx-mode" style="width:100%;height:32px;margin-bottom:5px">'+
         '<button data-m="move" class="on" style="flex:1">→ Move</button>'+
@@ -4058,6 +4075,7 @@ function openCtx(x,y,id){
     b.onclick=function(){
       var act=b.dataset.act; closeCtx();
       if(act==="hist") return openHistory(e.id);
+      if(act==="cplink") return openCopyPicker(e.id);
       if(act==="up") return moveRow(e.id,-1);
       if(act==="down") return moveRow(e.id,1);
       if(act==="rem") return toggleRem([e.id]);
@@ -4066,7 +4084,7 @@ function openCtx(x,y,id){
       if(act==="below") return insertBlank(e.id,"below");
       if(act==="dup"){
         var dp=e.pos-0.5;
-        var copy={id:uid(), accountId:acct().id, date:e.date, details:UP(e.details), payBy:e.payBy, amount:e.amount, tag:e.tag};
+        var copy={id:uid(), accountId:acct().id, date:e.date, details:UP(e.details), payBy:e.payBy, amount:e.amount, tag:noCp(e.tag)};
         DB.entries[copy.id]=Object.assign({},copy,{pos:dp,createdBy:AUTH.user,createdAt:new Date().toISOString(),updatedBy:AUTH.user,updatedAt:new Date().toISOString()});
         op({t:"addEntry", e:copy});
         op({t:"update", id:copy.id, field:"pos", val:dp});   // keep it next to the original
@@ -5892,6 +5910,15 @@ function usdHint(){
   if(usdOn() && !isNaN(n) && n!==0) h.textContent="= "+fmt(Math.abs(n)*USD_RATE, acct().currency)+"  @ "+USD_RATE;
   else h.textContent="";
 }
+/* Typed in dollars: the details keep the dollar figure, e.g.
+   "PAYMENT TO DRIVE LINE MOTORS ($97,000)" — unless it is written there already. */
+function withUsdNote(det, n){
+  var v=Math.abs(Number(n)||0); if(!v) return det;
+  var num=String(Math.round(v*100)/100), flat=String(det).replace(/[,\s]/g,"");
+  if(flat.indexOf("$"+num)>-1 || flat.indexOf(num+"$")>-1) return det;
+  var pretty=v.toLocaleString("en-US",{minimumFractionDigits:v%1?2:0, maximumFractionDigits:2});
+  return (det+" ($"+pretty+")").trim();
+}
 function addEntry(){
   if(!canWrite()) return;
   var a=acct(); if(!a.id||isAll()) return toast("Open an account first");
@@ -5900,6 +5927,7 @@ function addEntry(){
   var det=UP($("#f-det").value.trim());
   if(!det){ $("#f-det").focus(); return toast("Add a short detail"); }
   var wasUsd=usdOn();
+  if(wasUsd) det=withUsdNote(det, n);
   var mag=Math.abs(n) * (wasUsd?USD_RATE:1);
   var v = (/-/.test(raw) ? -1 : sign) * mag;
   var e={id:uid(), accountId:a.id, date:$("#f-date").value||todayISO(), details:det, payBy:$("#f-pay").value, amount:v, tag:""};
@@ -6137,6 +6165,22 @@ function buildCopyMatch(){
     if(isAnchor(e) || !e.date || !Number(e.amount)) return;
     lines.push(e);
   }); });
+  /* 0 — linked by hand: those come first, and the copies they name are taken */
+  var idx=entryIndex(), byId={};
+  Object.keys(pool).forEach(function(k){ pool[k].forEach(function(x){ byId[x.e.id]=x; }); });
+  lines=lines.filter(function(e){
+    var ids=cpTokens(e).map(function(t){ return t.slice(3); });
+    if(!ids.length) return true;
+    if(ids.indexOf("-")>-1){ out[e.id]="none"; return false; }
+    var got=[];
+    ids.forEach(function(id){
+      var h=idx[id]; if(!h || isMirror(h.a)) return;
+      got.push({e:h.e, a:h.a, manual:true});
+      if(byId[id]) byId[id].used=true;
+    });
+    if(got.length){ out[e.id]=got; return false; }
+    return true;                                   /* what it pointed at is gone — match it the usual way */
+  });
   /* 1 — a single copy: same day, same amount; the same direction first */
   lines.forEach(function(e){
     var list=pool[dayKey(e)+"|"+cents(e.amount)]||[], sg=Number(e.amount)<0;
@@ -6164,16 +6208,18 @@ function buildCopyMatch(){
 function copyChip(e, a){
   if(!isMirror(a) || isAnchor(e) || !e.date || !Number(e.amount)) return "";
   var m=COPYMATCH[e.id];
-  if(!m) return '<span class="cpy no" title="No entry with this date and amount in any other account">not copied</span>';
+  if(m==="none") return '<span class="cpy na" data-cpypick="'+e.id+'" title="Marked as nothing to copy — click to change">nothing to copy</span>';
+  if(!m) return '<span class="cpy no" data-cpypick="'+e.id+'" title="No entry with this date and amount in any other account — click to pick where it went">not copied</span>';
   var names=m.map(function(x){ return canSeeAccount(x.a.id) ? x.a.name : "another account"; });
   var tip=m.map(function(x){
     return (canSeeAccount(x.a.id)?x.a.name:"another account")+": "+UP(x.e.details||"")+" ("+fmt(x.e.amount,x.a.currency)+")";
   }).join("\n");
-  return '<span class="cpy ok" data-cpygo="'+e.id+'" title="'+esc("Copied — "+(m.length>1?"split 50/50\n":"")+tip+(m.every(function(x){return canSeeAccount(x.a.id);})?"\nClick to go there":""))+'">'+
-    '→ '+esc(names.join(" + "))+'</span>';
+  var man=m.some(function(x){ return x.manual; });
+  return '<span class="cpy ok" data-cpygo="'+e.id+'" title="'+esc("Copied — "+(man?"linked by hand\n":(m.length>1?"split 50/50\n":""))+tip+(m.every(function(x){return canSeeAccount(x.a.id);})?"\nClick to go there":""))+'">'+
+    (man?'🔗 ':'→ ')+esc(names.filter(function(n,i){ return names.indexOf(n)===i; }).join(" + "))+'</span>';
 }
 function copyGo(id){
-  var m=COPYMATCH[id]; if(!m) return;
+  var m=COPYMATCH[id]; if(!Array.isArray(m)) return;
   var t=m[0]; if(!canSeeAccount(t.a.id)) return;
   saveScroll(); S.activeId=t.a.id; ui.tag="all"; ui.q=""; if($("#q")) $("#q").value=""; ui.month="all"; ui.payBy="all";
   cacheAll(); renderAll();
@@ -6189,6 +6235,120 @@ function notCopiedCount(a){
   var n=0; a.entries.forEach(function(e){ if(!isAnchor(e) && e.date && Number(e.amount) && !COPYMATCH[e.id]) n++; });
   return n;
 }
+
+/* ---- linking a bank line to its copy by hand ----
+   For the ones the date-and-amount match cannot see: two bank lines added up
+   into one entry, a copy on a different day, a split that is not 50/50. The
+   link is kept on the bank line itself, in its tag (like the colour and the
+   reminder bell), as "cp:<id of the copy>" — one per copy — or "cp:-" for a
+   line that has nothing to copy (a personal charge, say). Remove the link
+   and the line goes back to the automatic match.                           */
+function cpTokens(e){ return tagTokens(e).filter(function(t){ return t.indexOf("cp:")===0; }); }
+function noCp(tag){ return String(tag||"").split(",").map(function(t){ return t.trim(); }).filter(function(t){ return t && t.indexOf("cp:")!==0; }).join(","); }
+function withCp(e, ids){
+  var t=tagTokens(e).filter(function(x){ return x.indexOf("cp:")!==0; });
+  (ids||[]).forEach(function(id){ t.push("cp:"+id); });
+  return t.join(",");
+}
+function entryIndex(){
+  var m={};
+  S.accounts.forEach(function(a){ a.entries.forEach(function(e){ m[e.id]={e:e, a:a}; }); });
+  return m;
+}
+function openCopyPicker(id){
+  var idx=entryIndex(), hit=idx[id]; if(!hit) return;
+  var e=hit.e, bank=hit.a;
+  if(!isMirror(bank)) return;
+  var mayEdit = can("edit") && canSeeAccount(bank.id) && !acctLocked(bank.id);
+  var cur=cpTokens(e).map(function(t){ return t.slice(3); });
+  var none=cur.indexOf("-")>-1;
+  var picked={}; cur.forEach(function(x){ if(x!=="-" && idx[x]) picked[x]=1; });
+  /* who else already answers for each entry, so it is clear when one is taken */
+  var takenBy={};
+  Object.keys(COPYMATCH).forEach(function(bid){
+    if(bid===e.id || !Array.isArray(COPYMATCH[bid])) return;
+    COPYMATCH[bid].forEach(function(x){ takenBy[x.e.id]=bid; });
+  });
+  var amt=Number(e.amount)||0, day=dayKey(e);
+  function dayDiff(d){ var a=Date.parse(day), b=Date.parse(d); return (isNaN(a)||isNaN(b)) ? 9999 : Math.abs(a-b)/864e5; }
+  var pool=[];
+  S.accounts.forEach(function(a){
+    if(isMirror(a) || !canSeeAccount(a.id)) return;
+    a.entries.forEach(function(x){ if(!isAnchor(x) && Number(x.amount)) pool.push({e:x, a:a, dd:dayDiff(dayKey(x))}); });
+  });
+  openModal('<header><div><h3>Where was this copied?</h3><p id="cpk-sub"></p></div><button class="tbtn" data-close>✕</button></header>'+
+    '<div class="body" style="padding-top:12px">'+
+      '<div class="hint" style="margin-bottom:10px">Tick the entry — or entries — this bank line went into. They can be in any account, on any day, and add up to a different amount.</div>'+
+      '<input id="cpk-q" placeholder="Search other accounts — details, amount or account" style="width:100%;height:36px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);padding:0 10px;outline:none;font-size:13px">'+
+      '<div id="cpk-list" style="margin-top:10px"></div>'+
+    '</div>'+
+    '<footer style="flex-wrap:wrap"><span class="hint" id="cpk-sum" style="margin-right:auto"></span>'+
+      (mayEdit?'<button class="tbtn ghost" id="cpk-auto" title="Forget the hand-made link and match by date and amount again">Automatic</button>'+
+               '<button class="tbtn ghost" id="cpk-none" title="A line that never needs copying — it stops counting as not copied">Nothing to copy</button>'+
+               '<button class="tbtn primary" id="cpk-save">Save</button>'
+             :'<button class="tbtn primary" data-close>Close</button>')+
+    '</footer>');
+  $("#cpk-sub").textContent=bank.name+" · "+fmtDate(e.date)+" · "+UP(e.details||"")+" · "+fmt(amt,bank.currency)+
+    (none?" · marked: nothing to copy":"");
+  function draw(){
+    var q=String($("#cpk-q").value||"").trim().toLowerCase();
+    var list=pool.filter(function(o){
+      if(picked[o.e.id]) return true;
+      if(q){
+        var hay=(o.a.name+" "+(o.e.details||"")+" "+fmtDate(o.e.date)+" "+o.e.amount+" "+Math.abs(o.e.amount).toFixed(2)).toLowerCase();
+        return hay.indexOf(q)>-1 || hay.indexOf(q.replace(/,/g,""))>-1;      /* "20,386" finds 20386.19 */
+      }
+      /* without a search: same direction, within a month, not bigger than the bank line */
+      return (Number(o.e.amount)<0)===(amt<0) && o.dd<=31 && Math.abs(o.e.amount)<=Math.abs(amt)+0.005;
+    });
+    list.sort(function(x,y){
+      if(!!picked[y.e.id]-!!picked[x.e.id]) return !!picked[y.e.id]-!!picked[x.e.id];
+      if(x.dd!==y.dd) return x.dd-y.dd;
+      return Math.abs(Math.abs(x.e.amount)-Math.abs(amt))-Math.abs(Math.abs(y.e.amount)-Math.abs(amt));
+    });
+    var more=list.length>80; list=list.slice(0,80);
+    $("#cpk-list").innerHTML = list.length ? list.map(function(o){
+      var x=o.e, tk=takenBy[x.id];
+      return '<label class="cpk-row'+(picked[x.id]?' on':'')+'">'+
+        '<input type="checkbox" data-cpk="'+x.id+'" '+(picked[x.id]?"checked":"")+(mayEdit?"":" disabled")+'>'+
+        '<span class="cpk-d">'+esc(fmtDateShort(x.date))+'</span>'+
+        '<span class="cpk-a">'+esc(o.a.name)+'</span>'+
+        '<span class="cpk-t">'+esc(UP(x.details||""))+(tk?' <i>· already matched to another bank line</i>':'')+'</span>'+
+        '<span class="cpk-m num '+(Number(x.amount)<0?"neg":"pos")+'">'+esc(fmt(x.amount,o.a.currency))+'</span></label>';
+    }).join("")+(more?'<div class="hint" style="padding:8px 2px">Showing the closest 80 — search to narrow it down.</div>':'')
+      : '<div class="hint" style="padding:10px 2px">Nothing close by. Search above — for the amount it went in as, or a word from its details.</div>';
+    $$("#cpk-list [data-cpk]").forEach(function(c){
+      c.onchange=function(){ if(c.checked) picked[c.dataset.cpk]=1; else delete picked[c.dataset.cpk]; c.closest(".cpk-row").classList.toggle("on",c.checked); sum(); };
+    });
+    sum();
+  }
+  function sum(){
+    var ids=Object.keys(picked), t=0;
+    ids.forEach(function(id){ if(idx[id]) t+=Number(idx[id].e.amount)||0; });
+    var diff=Math.round((Math.abs(t)-Math.abs(amt))*100)/100;
+    $("#cpk-sum").innerHTML = ids.length
+      ? ids.length+' picked · '+esc(fmt(t,bank.currency))+(Math.abs(diff)<0.01?' · <b style="color:var(--pos)">same as the bank line</b>':' · '+(diff>0?'more':'less')+' than the bank line by '+esc(fmt(Math.abs(diff),bank.currency)))
+      : 'Nothing picked';
+  }
+  $("#cpk-q").oninput=draw;
+  draw();
+  function save(ids, msg){
+    var val=withCp(e, ids);
+    if(val===String(e.tag||"")) { closeModal(); return; }
+    e.tag=val; if(DB.entries[e.id]) DB.entries[e.id].tag=val;
+    op({t:"update", id:e.id, field:"tag", val:val});
+    closeModal(); rebuild(); renderAll(); toast(msg);
+  }
+  if(!mayEdit) return;
+  $("#cpk-save").onclick=function(){
+    var ids=Object.keys(picked);
+    if(!ids.length) return save([], "Back to matching by date and amount");
+    save(ids, "Linked to "+ids.length+" entr"+(ids.length===1?"y":"ies"));
+  };
+  $("#cpk-none").onclick=function(){ save(["-"], "Marked: nothing to copy"); };
+  $("#cpk-auto").onclick=function(){ save([], "Back to matching by date and amount"); };
+}
+
 /* the dollar figure under a dirham balance */
 function usdOf(n, cur){
   if(String(cur||"").toUpperCase()!=="AED") return "";
@@ -6957,6 +7117,8 @@ function bind(){
     if(mb){ var r=mb.getBoundingClientRect(); return openCtx(Math.max(8,r.left-210), r.bottom+4, mb.dataset.id); }
     var cpg=ev.target.closest("[data-cpygo]");
     if(cpg){ ev.stopPropagation(); return copyGo(cpg.dataset.cpygo); }
+    var cpp=ev.target.closest("[data-cpypick]");
+    if(cpp){ ev.stopPropagation(); return openCopyPicker(cpp.dataset.cpypick); }
     var hb=ev.target.closest("[data-hide]");
     if(hb){ ev.stopPropagation(); return toggleHide([hb.dataset.hide]); }
     var cb=ev.target.closest("[data-pick]");
