@@ -1027,13 +1027,13 @@ var API_URL = "https://script.google.com/macros/s/AKfycbwdE7x-eQCzLaGlB_P5gJMCvl
    is editable from Admin settings (BASIL) and shared with everyone.          */
 var CFG = {
   v:1,
-  users:[{name:"BASIL",password:"s"},{name:"SARIM",password:"si"},
-         {name:"RAMISH",password:"sia"},{name:"RAYYAN",password:"siam"}],
+  users:[],                       /* filled from the Sheet at sign-in — no names or passwords in this public page */
   admins:["BASIL"], perms:{}, enforce:false,
   usdRate:3.67, splitAccounts:["AUS/JPN","UK/USA"], excludeFromAll:"CASH",
   company:"SIAM B K K INTERNATIONAL GENERAL TRADING L.L.C", shortName:"SIAM B K K",
   defaultTheme:"light", auditKeep:4000, confirmDelete:true, lockedAccounts:[], signalUrl:""
 };
+var CFG_DEFAULTS = JSON.parse(JSON.stringify(CFG));
 Object.defineProperty(window,"USD_RATE",{get:function(){ return Number(CFG.usdRate)||3.67; }});
 Object.defineProperty(window,"SPLIT_ACCOUNTS",{get:function(){ return CFG.splitAccounts||[]; }});
 Object.defineProperty(window,"EXCLUDE_FROM_ALL",{get:function(){
@@ -1381,7 +1381,27 @@ function ingest(res){
      ours, so it must not paint over it for the few seconds until ours lands
      (that was the "my edit flicked back" moment).                          */
   var mine=livePendingIds();
-  (res.accounts||[]).forEach(function(a){ if(mine[a.id]) return; DB.accounts[a.id]=a; });
+  /* The Sheet always sends every account this person may open. Anything else
+     on this device — left from before their access changed, or from someone
+     else who used this browser — goes, and so do its lines.                */
+  if(Array.isArray(res.accounts)){
+    var keepA={};
+    Object.keys(DB.accounts).forEach(function(id){ if(mine[id]) keepA[id]=DB.accounts[id]; });
+    res.accounts.forEach(function(a){ if(!mine[a.id]) keepA[a.id]=a; });
+    DB.accounts=keepA;
+  }
+  /* a whole copy (not just what changed) replaces what this device holds */
+  var rebased=false;
+  if(res.partial===false && Array.isArray(res.entries)){
+    rebased=true;
+    ["entries","side","cars","costs"].forEach(function(t){
+      if(!Array.isArray(res[t])) return;
+      var keep={};
+      Object.keys(DB[t]||{}).forEach(function(id){ if(mine[id]) keep[id]=DB[t][id]; });
+      DB[t]=keep;
+    });
+  }
+  if(res.liveKeys && typeof res.liveKeys==="object") setLiveKeys(res.liveKeys);
   (res.entries||[]).forEach(function(e){
     if(mine[e.id]) return;
     var prev=DB.entries[e.id];
@@ -1395,8 +1415,14 @@ function ingest(res){
   (res.costs||[]).forEach(function(c){ if(mine[c.id]) return; DB.costs[c.id]=c; });
   (res.deletedCars||[]).forEach(function(id){ delete DB.cars[id]; });
   (res.deletedCosts||[]).forEach(function(id){ delete DB.costs[id]; });
-  if(res.audit && res.audit.length) DB.audit=res.audit;
-  liveNoteFrom(Object.keys(mine).length ? notMine(res,mine) : res);
+  if(Array.isArray(res.audit)) DB.audit=res.audit;        /* an empty feed is an answer too */
+  if(Array.isArray(res.accounts)){
+    Object.keys(DB.entries).forEach(function(id){ var e=DB.entries[id]; if(!mine[id] && !DB.accounts[e.accountId]){ delete DB.entries[id]; delete PICK[id]; rebased=true; } });
+    Object.keys(DB.side).forEach(function(id){ if(!mine[id] && !DB.accounts[DB.side[id].accountId]){ delete DB.side[id]; rebased=true; } });
+  }
+  if(CFG.enforce && !can("cars") && (Object.keys(DB.cars).length || Object.keys(DB.costs).length)){ DB.cars={}; DB.costs={}; rebased=true; }
+  /* what the Sheet just told us is not news to pass on to the others */
+  if(rebased) liveBaseAll(); else liveNoteFrom(Object.keys(mine).length ? notMine(res,mine) : res);
   rebuild(); cacheAll();
   secCheckSaved(res);
   if(isEditing()){ RENDER_PENDING=true; return; }   /* the drawing can wait */
@@ -1409,6 +1435,21 @@ function ingest(res){
 function applyConfig(c){
   if(!c || typeof c!=="object") return;
   var before=JSON.stringify(CFG);
+  /* Someone kept to their own accounts gets settings built just for them.
+     Nothing from a copy left on this device (by an admin who used it before,
+     say) may survive alongside — so it replaces, it does not merge.        */
+  if(c._scoped){
+    var wasScoped=!!CFG._scoped;
+    CFG = Object.assign(JSON.parse(JSON.stringify(CFG_DEFAULTS)), {splitAccounts:[], lockedAccounts:[], sections:[]}, c);
+    if(AUTH.user){ AUTH.people=[AUTH.user]; lsSet("people",AUTH.people); }
+    lsSet("cfg", CFG);
+    if(JSON.stringify(CFG)!==before) applyBrand();
+    if(sigUrl()!==SIGWAS){ SIGWAS=sigUrl(); startSignal(); }
+    /* just became limited: what this device already holds was sent under the
+       old rules — fetch the whole book again and keep only that            */
+    if(!wasScoped && AUTH.token){ NEED_FULL=true; setTimeout(function(){ pollTick(true); }, 0); }
+    return;
+  }
   var next = Object.assign({}, CFG, c);
   /* the server's copy decides these — an old value left on this device must not outlive it */
   if(!c._stripped) delete next._stripped;
@@ -1631,8 +1672,10 @@ function pollTick(force){
   if(!force && Date.now()-net.lastPull < pollWait()) return;
   if(!force && net.backoffUntil && Date.now() < net.backoffUntil) return;
   net.pulling=true; net.lastPull=Date.now();
-  api("pull",{rev:DB.rev, since:DB.since}).then(function(res){
+  var wantFull=NEED_FULL;
+  api("pull",wantFull?{rev:0, since:"", full:true}:{rev:DB.rev, since:DB.since}).then(function(res){
     net.pulling=false;
+    if(wantFull && res && res.ok && res.partial===false) NEED_FULL=false;
     if(res && res.ok){
       if(net.state==="off") setNet(Q.length?"saving":"live");
       if(res.changed){ goHot(); ingest(res); }
@@ -1651,6 +1694,7 @@ function pollTick(force){
 /* A "something changed" that arrived while we were already talking to the
    Sheet used to be dropped — and then nothing happened until the next routine
    check, 25 seconds later with Firebase on. That was most of the slowness.   */
+var NEED_FULL=false;
 function catchUp(){
   if(!net.wantPull) return;
   net.wantPull=false;
@@ -1729,7 +1773,7 @@ function liveMany(obj){
 function stopSignal(){ if(SIG){ try{ SIG.close(); }catch(e){} SIG=null; } }
 function signalChange(rev){
   var u=sigUrl(); if(!u) return;
-  var body=JSON.stringify({r:Number(rev)||0, by:AUTH.user, d:MYDEV, t:Date.now()});
+  var body=JSON.stringify({r:Number(rev)||0, d:MYDEV, t:Date.now()});        /* no names on the open line */
   [u, sigBase()+"/rev.json"].forEach(function(x){
     try{ fetch(x,{method:"PUT",headers:{"Content-Type":"application/json"}, body:body}).catch(function(){}); }catch(e){}
   });
@@ -1773,7 +1817,29 @@ function liveNoteFrom(res){
     (res[LIVE_DEL[t]]||[]).forEach(function(id){ delete LIVEBASE[t][id]; });
   });
 }
-function liveOn(){ return !!(sigUrl() && CFG.liveKey && window.crypto && crypto.subtle && !DEMO && AUTH.token); }
+function liveOn(){ return !!(sigUrl() && (Object.keys(LIVEKEYS).length || CFG.liveKey) && window.crypto && crypto.subtle && !DEMO && AUTH.token); }
+/* The Sheet hands each person a key for each account they may open (and one
+   for Sarim cars). A change is locked with its account's key, so a change in
+   an account you cannot see is just scrambled text, even on your device.  */
+var LIVEKEYS=lsGet("lk",{})||{}, LIVEK={};
+var LIVESLOT=lsGet("slot","") || (function(){ var x=Math.random().toString(36).slice(2,12); lsSet("slot",x); return x; })();
+function setLiveKeys(map){
+  LIVEKEYS=map||{}; lsSet("lk",LIVEKEYS); LIVEK={};
+}
+function liveK(name){
+  var raw=LIVEKEYS[name]; if(!raw || !(window.crypto&&crypto.subtle)) return null;
+  if(LIVEK[name] && LIVEK[name].raw===raw) return LIVEK[name];
+  var bytes=b64dec(raw);
+  var o={raw:raw, name:name,
+    key:crypto.subtle.importKey("raw", bytes, {name:"AES-GCM"}, false, ["encrypt","decrypt"]),
+    tag:crypto.subtle.digest("SHA-256", bytes).then(function(h){ return b64enc(h).slice(0,12); })};
+  LIVEK[name]=o; return o;
+}
+function liveBucket(t, r){
+  if(t==="cars"||t==="costs") return "cars";
+  if(t==="accounts") return r.id;
+  return r.accountId;
+}
 function liveSoon(){
   if(!liveOn()) return;
   if(!liveFirst) liveFirst=Date.now();
@@ -1789,7 +1855,13 @@ function liveDiff(){
       var s=liveSnap(src[id]);
       if(base[id]!==s){ ch.push(src[id]); base[id]=s; }
     });
-    Object.keys(base).forEach(function(id){ if(!(id in src)){ gone.push(id); delete base[id]; } });
+    Object.keys(base).forEach(function(id){
+      if(id in src) return;
+      gone.push(id);
+      var was=null; try{ was=JSON.parse(base[id]); }catch(e){}
+      (out._gone=out._gone||{})[id]=was ? liveBucket(t,was) : "";
+      delete base[id];
+    });
     if(ch.length){ out[t]=JSON.parse(JSON.stringify(ch)); n+=ch.length; }
     if(gone.length){ out[LIVE_DEL[t]]=gone; n+=gone.length; }
   });
@@ -1799,9 +1871,10 @@ function liveDiff(){
 function liveSend(){
   liveTimer=null; liveFirst=0;
   if(!LIVEBASE) return liveBaseAll();
-  var p=liveDiff(), n=p._n; delete p._n;
+  var p=liveDiff(), n=p._n, goneB=p._gone||{}; delete p._n; delete p._gone;
   if(!n || n>LIVE_MAX || !liveOn()) return;
   var by=AUTH.user, seq=++liveSeq;
+  if(Object.keys(LIVEKEYS).length) return liveSendParts(p, goneB, by, seq);
   liveEncrypt(JSON.stringify(p)).then(function(box){
     var u=sigBase()+"/sync/live/"+String(by).replace(/[.#$\[\]\/]/g,"_").slice(0,30)+".json";
     return fetch(u,{method:"PUT",headers:{"Content-Type":"application/json"},
@@ -1809,6 +1882,50 @@ function liveSend(){
   }).catch(function(){ /* the ordinary signal and the next look at the Sheet still get it there */ });
 }
 
+/* each account's share of the change, locked with that account's key */
+function liveSendParts(p, goneB, by, seq){
+  var buckets={};
+  LIVE_TABLES.forEach(function(t){
+    (p[t]||[]).forEach(function(r){ var b=liveBucket(t,r); (buckets[b]=buckets[b]||{})[t]=(buckets[b][t]||[]).concat([r]); });
+    (p[LIVE_DEL[t]]||[]).forEach(function(id){ var b=goneB[id]; if(!b) return; var k=LIVE_DEL[t]; (buckets[b]=buckets[b]||{})[k]=(buckets[b][k]||[]).concat([id]); });
+  });
+  var jobs=Object.keys(buckets).map(function(b){
+    var K=liveK(b); if(!K) return null;                    /* not one of ours — nothing goes out for it */
+    buckets[b]._by=by;
+    var iv=crypto.getRandomValues(new Uint8Array(12));
+    return Promise.all([K.key, K.tag]).then(function(kt){
+      return crypto.subtle.encrypt({name:"AES-GCM", iv:iv}, kt[0], new TextEncoder().encode(JSON.stringify(buckets[b])))
+        .then(function(ct){ return {k:kt[1], iv:b64enc(iv), c:b64enc(ct)}; });
+    });
+  }).filter(Boolean);
+  if(!jobs.length) return;
+  Promise.all(jobs).then(function(parts){
+    /* no names in the open: the slot is this device, "by" travels inside the lock */
+    return fetch(sigBase()+"/sync/live/"+LIVESLOT+".json",{method:"PUT",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({v:2, by:"-", d:MYDEV, t:Date.now(), n:seq, iv:"-", c:"-", p:parts})});
+  }).catch(function(){});
+}
+function liveOpen(m){
+  var mine={};
+  Object.keys(LIVEKEYS).forEach(function(name){ var K=liveK(name); if(K) mine[name]=K; });
+  var names=Object.keys(mine);
+  return Promise.all(names.map(function(nm){ return mine[nm].tag; })).then(function(tags){
+    var byTag={}; tags.forEach(function(t,i){ byTag[t]=mine[names[i]]; });
+    var jobs=(m.p||[]).map(function(part){
+      var K=part && byTag[part.k]; if(!K) return null;    /* an account we may not open: left locked */
+      return K.key.then(function(key){ return crypto.subtle.decrypt({name:"AES-GCM", iv:b64dec(part.iv)}, key, b64dec(part.c)); })
+        .then(function(pt){ return JSON.parse(new TextDecoder().decode(pt)); }).catch(function(){ return null; });
+    }).filter(Boolean);
+    return Promise.all(jobs);
+  }).then(function(list){
+    var out={}, by="";
+    list.forEach(function(o){
+      if(!o) return; by=o._by||by;
+      Object.keys(o).forEach(function(k){ if(k!=="_by" && Array.isArray(o[k])) out[k]=(out[k]||[]).concat(o[k]); });
+    });
+    return {p:out, by:by};
+  });
+}
 /* ---- the lock: AES-GCM, 256-bit, key from the settings ---- */
 function b64enc(buf){
   var u=new Uint8Array(buf), s="";
@@ -1842,10 +1959,16 @@ function newLiveKey(){ return b64enc(crypto.getRandomValues(new Uint8Array(32)))
 /* ---- receiving ---- */
 var liveSeen={};
 function liveHear(m){
-  if(!m || typeof m!=="object" || !m.c || !m.iv) return;
+  if(!m || typeof m!=="object") return;
   if(m.d===MYDEV) return;                                   /* our own echo */
   if(Math.abs(Date.now()-(Number(m.t)||0))>180000) return;  /* old news — the Sheet has it by now */
   var tag=m.d+":"+m.n; if(liveSeen[tag]) return; liveSeen[tag]=1;
+  if(m.v===2 && Array.isArray(m.p)){
+    if(!(window.crypto && crypto.subtle)) return;
+    liveOpen(m).then(function(r){ if(Object.keys(r.p).length) liveApply(r.p, r.by); }).catch(function(){});
+    return;
+  }
+  if(!m.c || !m.iv) return;
   if(!CFG.liveKey || !(window.crypto && crypto.subtle)) return;
   liveDecrypt(m).then(function(p){ liveApply(p, m.by); }).catch(function(){ /* a key we do not have — wait for the Sheet */ });
 }
@@ -1871,6 +1994,9 @@ function liveApply(p, by){
     (p[t]||[]).forEach(function(r){
       if(!okRow(t,r)) return;
       if(t==="entries"){ var prev=DB.entries[r.id]; if(!prev || liveSnap(prev)!==liveSnap(r)) flash.push(r.id); }
+      /* someone kept to their own accounts is not told who else made a change —
+         the Sheet's copy, a moment later, names only the people in their circle */
+      if(CFG._scoped){ if(r.createdBy && r.createdBy!==AUTH.user) r.createdBy=""; if(r.updatedBy && r.updatedBy!==AUTH.user) r.updatedBy=""; }
       DB[t][r.id]=r; any=true;
     });
     (p[LIVE_DEL[t]]||[]).forEach(function(id){
@@ -1880,7 +2006,7 @@ function liveApply(p, by){
   });
   if(!any) return;
   liveNoteFrom(p);
-  net.liveAt=Date.now(); net.liveBy=by||"";
+  net.liveAt=Date.now(); net.liveBy=CFG._scoped?"":(by||"");
   rebuild(); cacheAll();
   if(isEditing()){ RENDER_PENDING=true; return; }
   renderAll();
@@ -2413,6 +2539,9 @@ function auditLine(r){
     case "ACCOUNT_ADD": return "created the account <b>"+esc(r.newValue)+"</b>";
     case "ACCOUNT_DEL": return "deleted the account <b>"+esc(r.oldValue)+"</b>";
     case "ACCOUNT_EDIT":return "changed account <b>"+esc(r.field)+"</b> from <span class='old'>"+esc(r.oldValue)+"</span> to <span class='new'>"+esc(r.newValue)+"</span>";
+    case "SECTION_ADD":     { var sx=secById(String(r.field||"").slice(2)); return "added <b>"+esc(r.note)+"</b> ("+esc(r.newValue)+") to "+(sx?"<b>"+esc(sx.name)+"</b>":"a section")+acc; }
+    case "SECTION_SETTLED": { var sy=secById(String(r.field||"").slice(2)); return "settled <b>"+esc(r.note)+"</b> from "+(sy?esc(sy.name):"a section")+acc; }
+    case "SECTION_REMOVED": { var sz=secById(String(r.field||"").slice(2)); return "removed <b>"+esc(r.note)+"</b> from "+(sz?esc(sz.name):"a section")+acc; }
     case "RECEIVABLE_ADD": { var xs=secById(SIDEKIND[r.entryId]); if(xs||SIDEKIND[r.entryId]) return "added to <b>"+esc(xs?xs.name:"a section")+"</b>"+acc+" — "+esc(r.note)+" ("+esc(r.newValue)+")"; }
       return "added a receivable"+acc+" — "+esc(r.note)+" ("+esc(r.newValue)+")";
     case "PAYABLE_ADD":    return "added a payable"+acc+" — "+esc(r.note)+" ("+esc(r.newValue)+")";
@@ -7593,7 +7722,7 @@ function doLogin(){
       AUTH.token=res.token; AUTH.user=res.user; AUTH.people=res.people||[];
       lsSet("token",res.token); lsSet("user",res.user); lsSet("people",AUTH.people);
       $("#gate-pw").value="";
-      DB.accounts={}; DB.entries={}; DB.side={}; DB.cars={}; DB.costs={}; liveBaseAll();
+      DB.accounts={}; DB.entries={}; DB.side={}; DB.cars={}; DB.costs={}; DB.audit=[]; DB.online=[]; setLiveKeys({}); liveBaseAll();
       ingest(res); showApp(); flush();
       toast("Welcome, "+res.user);
     } else {
