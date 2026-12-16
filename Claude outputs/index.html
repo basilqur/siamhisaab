@@ -145,7 +145,8 @@ html[data-theme="dark"] .tab.cars{color:#b48cff}
 .setbal:hover{color:var(--ink)}
 .card.hero{background:linear-gradient(135deg,var(--panel),var(--panel-2))}
 .card.hero .v{font-size:27px}
-.card.hero .v.multi{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 26px;font-size:25px}
+.card.hero:has(.v.multi){container-type:inline-size}
+.card.hero .v.multi{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 3.2cqi;font-size:clamp(19px,3.75cqi,26px)}
 .card.hero .v.multi .mc{white-space:nowrap}
 .card.hero .v.multi .mc.pos{color:var(--pos)} .card.hero .v.multi .mc.neg{color:var(--neg)}
 .v.pos{color:var(--pos)} .v.neg{color:var(--neg)}
@@ -7512,6 +7513,19 @@ function amtKey(e){
   var f=fxOf(e), k=Object.keys(f);
   return k.length===1 ? k[0]+cents(f[k[0]]) : "";
 }
+/* a bank line kept in dollars is copied elsewhere in dirhams at the fixed rate */
+function aedCents(e){
+  if(Number(e.amount)) return cents(e.amount);
+  var f=fxOf(e), k=Object.keys(f);
+  return (k.length===1 && k[0]==="USD") ? cents(f.USD*USD_RATE) : null;
+}
+/* "TO PASO ($84,805)", "AMIN (EURO 69950)": the foreign amount written in the details */
+function mentionsAmount(text, v){
+  var want=Math.round(Math.abs(Number(v)||0)*100);
+  if(!want) return false;
+  var m=String(text||"").replace(/(\d),(?=\d{3})/g,"$1").match(/\d+(?:\.\d+)?/g)||[];
+  return m.some(function(x){ return Math.round(parseFloat(x)*100)===want; });
+}
 function amtNeg(e){ if(Number(e.amount)) return Number(e.amount)<0; var f=fxOf(e), k=Object.keys(f); return k.length?f[k[0]]<0:false; }
 function buildCopyMatch(){
   var out={}, mirrors=S.accounts.filter(isMirror);
@@ -7546,18 +7560,26 @@ function buildCopyMatch(){
     if(got.length){ out[e.id]=got; return false; }
     return true;                                   /* what it pointed at is gone — match it the usual way */
   });
-  /* 1 — a single copy: same day, same amount; the same direction first */
+  /* 1 — a single copy: same day, same amount; the same direction first.
+     A line kept in dollars also matches its copy in dirhams (a fil either way
+     for the rounding). */
   lines.forEach(function(e){
-    var list=pool[dayKey(e)+"|"+amtKey(e)]||[], sg=amtNeg(e);
-    var hit=list.filter(function(x){ return !x.used && amtNeg(x.e)===sg; })[0] ||
-            list.filter(function(x){ return !x.used; })[0];
+    var d=dayKey(e), sg=amtNeg(e), keys=[amtKey(e)];
+    var ac=Number(e.amount) ? null : aedCents(e);
+    if(ac!=null) keys.push(String(ac), String(ac-1), String(ac+1));
+    var hit=null;
+    for(var i=0;i<keys.length && !hit;i++){
+      var list=pool[d+"|"+keys[i]]||[];
+      hit=list.filter(function(x){ return !x.used && amtNeg(x.e)===sg; })[0] ||
+          (i===0 ? list.filter(function(x){ return !x.used; })[0] : null);
+    }
     if(hit){ hit.used=true; out[e.id]=[hit]; }
   });
   /* 2 — split in half between two accounts */
   lines.forEach(function(e){
     if(out[e.id]) return;
-    if(!Number(e.amount)) return;                  /* 50/50 halves: dirham lines */
-    var c=cents(e.amount); if(c<2) return;
+    var c=aedCents(e); if(c==null) return;         /* 50/50 halves: in dirhams (dollars at the rate) */
+    c=Math.abs(c); if(c<2) return;
     var d=dayKey(e), lo=Math.floor(c/2), hi=Math.ceil(c/2), cand=[];
     [lo,hi].filter(function(v,i,arr){ return arr.indexOf(v)===i; }).forEach(function(h){
       (pool[d+"|"+h]||[]).forEach(function(x){ if(!x.used) cand.push(x); });
@@ -7565,9 +7587,30 @@ function buildCopyMatch(){
     for(var i=0;i<cand.length;i++) for(var j=i+1;j<cand.length;j++){
       var x=cand[i], y=cand[j];
       if(x.a.id===y.a.id) continue;
-      if(Math.abs(cents(x.e.amount)+cents(y.e.amount)-c)>1) continue;
+      if(Math.abs(Math.abs(cents(x.e.amount)+cents(y.e.amount))-c)>2) continue;
       x.used=y.used=true; out[e.id]=[x,y]; return;
     }
+  });
+  /* 3 — dollars or euros: a copy that says the amount in its details, the
+     same day, at whatever rate it was written ("FROM RIM ($64,780)",
+     "AMIN (EURO 69950)", even with nothing in the total yet) */
+  var byDay={};
+  S.accounts.forEach(function(a){
+    if(isMirror(a)) return;
+    a.entries.forEach(function(x){
+      if(isAnchor(x) || !x.date) return;
+      var o=byId[x.id] || {e:x, a:a, used:false};
+      (byDay[dayKey(x)]=byDay[dayKey(x)]||[]).push(o);
+    });
+  });
+  lines.forEach(function(e){
+    if(out[e.id] || Number(e.amount)) return;
+    var f=fxOf(e), k=Object.keys(f); if(k.length!==1) return;
+    var v=f[k[0]], sg=v<0;
+    var list=(byDay[dayKey(e)]||[]).filter(function(x){ return !x.used && mentionsAmount(x.e.details, v); });
+    var hit=list.filter(function(x){ return !Number(x.e.amount) || (Number(x.e.amount)<0)===sg; })[0];
+    if(!hit) return;
+    hit.used=true; out[e.id]=[hit];
   });
   COPYMATCH=out;
 }
