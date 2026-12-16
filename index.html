@@ -167,6 +167,16 @@ select.mini{height:30px;border-radius:8px;border:1px solid var(--line);backgroun
 #f-det{flex:1 1 220px;min-width:140px}
 #f-amt{width:120px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 #f-date{width:145px}
+.dstep{display:flex;flex-direction:column;height:34px;width:26px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel);margin-right:-3px}
+.dstep button{flex:1;display:flex;align-items:center;justify-content:center;font-size:8px;line-height:1;color:var(--ink-3);padding:0}
+.dstep button+button{border-top:1px solid var(--line)}
+.dstep button:hover{background:var(--accent-soft);color:var(--accent)}
+.dstep button:active{background:var(--accent);color:#fff}
+@media (pointer:coarse){
+  .dstep{flex-direction:row;width:auto}
+  .dstep button{width:34px;font-size:11px}
+  .dstep button+button{border-top:0;border-left:1px solid var(--line)}
+}
 .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;height:34px;background:var(--panel)}
 .seg button{padding:0 13px;font-size:11.5px;font-weight:700;color:var(--ink-3);letter-spacing:.04em}
 .seg button.on[data-sign="-1"]{background:var(--neg-soft);color:var(--neg)}
@@ -913,6 +923,10 @@ body.allview-on .fab{display:none!important}
       </div>
 
       <div class="addrow" id="addrow">
+        <div class="dstep" id="f-dstep">
+          <button type="button" data-step="1" title="Next day" aria-label="Next day">▲</button>
+          <button type="button" data-step="-1" title="Day before" aria-label="Day before">▼</button>
+        </div>
         <input id="f-date" type="date">
         <input id="f-det" type="text" placeholder="DETAILS OF PAYMENT…" style="text-transform:uppercase">
         <select id="f-pay"><option>CASH</option><option>BANK</option></select>
@@ -5419,7 +5433,8 @@ var COL_EXACT = {
   "balance":"bal", "running balance":"bal", "closing balance":"bal",
   "debit":"out", "withdrawal":"out", "money out":"out", "paid out":"out",
   "credit":"in", "deposit":"in", "money in":"in", "paid in":"in",
-  "ref. number":"ref", "reference number":"ref", "ref no":"ref"
+  "ref. number":"ref", "reference number":"ref", "ref no":"ref",
+  "original ref. number":"oref", "original reference number":"oref"
 };
 var COL_LOOSE = [
   ["date",  /^(date|txn date|transaction date|value date)/i],
@@ -5513,6 +5528,229 @@ function bankTarget(){
   return act || list[0];
 }
 
+/* ------------------------------------------- Wio, the way WIO BANK is kept --
+   WIO BANK is every Wio account added together in dirhams. So a Wio file is
+   read the same way it is kept by hand:
+     - money moved between your own Wio accounts is left out (it never left);
+     - a USD<->AED exchange between your own accounts is left out (it nets to
+       nothing at the fixed rate; a real difference of 1 dirham or more is
+       kept as one line);
+     - a bank fee is added to the payment it belongs to (Wio links them with
+       "Original ref. number");
+     - dollars become dirhams at the fixed rate, with the dollars in brackets.
+   Pure functions, so they can be checked away from the page.              */
+function wioDay(d){ var p=String(d||"").split("-"); return Date.UTC(+p[0],+p[1]-1,+p[2])/864e5; }
+function wioC(x){ return Math.round((Number(x)||0)*100); }
+function wioAed(amount, cur, rate){
+  if(!cur || cur==="AED") return Math.round(amount*100)/100;
+  if(cur==="USD") return Math.round(amount*rate*100)/100;
+  return null;                                   /* no fixed rate for it */
+}
+function wioPlan(rows, opts){
+  opts=opts||{}; var rate=opts.rate||3.67;
+  var ok=rows.filter(function(r){ return r.ok; });
+  var gone={}, skip=[], lines=[];
+  function apart(a,b){ return Math.abs(wioDay(a)-wioDay(b)); }
+
+  /* 1. from one of your Wio accounts to another: same money, both sides */
+  ok.forEach(function(a){
+    if(gone[a.n] || !/transfer/i.test(a.type) || !a.acct) return;
+    var best=null;
+    ok.forEach(function(b){
+      if(b===a || gone[b.n] || !/transfer/i.test(b.type) || !b.acct || b.acct===a.acct) return;
+      if(b.cur!==a.cur || wioC(b.amount)!==-wioC(a.amount)) return;
+      var d=apart(a.date,b.date); if(d>1) return;
+      if(!best || d<best.d) best={r:b,d:d};
+    });
+    if(best){
+      gone[a.n]=gone[best.r.n]=1;
+      skip.push({date:a.date<best.r.date?a.date:best.r.date, rows:[a,best.r], why:"own"});
+    }
+  });
+
+  /* 2. dollars sold for dirhams (or back) between your own accounts */
+  ok.forEach(function(a){
+    if(gone[a.n] || !/exchange/i.test(a.type)) return;
+    var va=wioAed(a.amount,a.cur,rate), best=null;
+    ok.forEach(function(b){
+      if(b===a || gone[b.n] || !/exchange/i.test(b.type)) return;
+      if(b.cur===a.cur || (a.amount>0)===(b.amount>0)) return;
+      var d=apart(a.date,b.date); if(d>1) return;
+      var vb=wioAed(b.amount,b.cur,rate);
+      var gap=(va==null||vb==null) ? 0 : Math.abs(va+vb);
+      /* a pair is the same value on both sides — not merely opposite signs */
+      if(va!=null && vb!=null && gap>Math.max(1, Math.abs(va)*0.02)) return;
+      var score=d*1e12+gap;
+      if(!best || score<best.score) best={r:b,score:score,vb:vb};
+    });
+    if(best){
+      var b=best.r;
+      gone[a.n]=gone[b.n]=1;
+      var g={date:a.date<b.date?a.date:b.date, rows:[a,b], why:"fx"};
+      if(va!=null && best.vb!=null){
+        var diff=Math.round((va+best.vb)*100)/100;
+        g.diff=diff;
+        if(Math.abs(diff)>=1)
+          lines.push({date:g.date, details:"CURRENCY EXCHANGE DIFFERENCE", amount:diff, main:diff,
+                      fees:[], rows:[a,b], cur:"AED", native:diff, n:a.n, kind:"fxdiff"});
+      } else g.unknown=true;
+      skip.push(g);
+    }
+  });
+
+  /* 3. a fee goes with the payment it was charged on */
+  var byRef={}, feesOf={}, parentOf={};
+  ok.forEach(function(r){ if(r.ref) (byRef[r.ref]=byRef[r.ref]||[]).push(r); });
+  rows.forEach(function(r){ if(r.ref && !byRef[r.ref]) (byRef[r.ref]=[]).push(r); });
+  function isFee(r){ return /fee/i.test(r.type) || /\bfees?\b|\bcharges?\b/i.test(r.desc); }
+  ok.forEach(function(f){
+    if(gone[f.n] || !f.oref || !isFee(f)) return;
+    var ps=(byRef[f.oref]||[]).filter(function(p){ return p!==f; });
+    var p=ps.filter(function(x){ return x.acct===f.acct; })[0] || ps[0];
+    if(!p) return;
+    parentOf[f.n]=p;
+    if(gone[p.n] || !p.ok) return;          /* its payment is left out: the fee stays on its own */
+    (feesOf[p.n]=feesOf[p.n]||[]).push(f);
+    gone[f.n]="fee";
+  });
+
+  /* 4. everything else is a line, in dirhams */
+  ok.forEach(function(r){
+    if(gone[r.n]) return;
+    var fees=feesOf[r.n]||[], same=0, other=0;
+    fees.forEach(function(f){
+      if(f.cur===r.cur) same+=f.amount;
+      else other+=(wioAed(f.amount,f.cur,rate)||0);
+    });
+    var tot=Math.round((r.amount+same)*100)/100;
+    var aed=wioAed(tot, r.cur, rate);
+    if(aed==null){ skip.push({date:r.date, rows:[r], why:"cur"}); return; }
+    aed=Math.round((aed+other)*100)/100;
+    var det=r.desc || r.note || "(no description)";
+    var par=parentOf[r.n];
+    if(par && par.desc && par.desc.toLowerCase()!==det.toLowerCase()) det+=" — "+par.desc;
+    if(opts.notes && r.note && r.note.toLowerCase()!==det.toLowerCase()) det+=" — "+r.note;
+    det=UP(det);
+    if(r.cur==="USD") det=withUsdNote(det, tot);
+    lines.push({date:r.date, details:det, amount:aed, main:wioAed(r.amount,r.cur,rate),
+                fees:fees, feeAed:Math.round((aed-wioAed(r.amount,r.cur,rate))*100)/100,
+                rows:[r].concat(fees), cur:r.cur, native:tot, n:r.n});
+  });
+  lines.sort(function(a,b){ return a.date<b.date?-1:(a.date>b.date?1:a.n-b.n); });
+  skip.sort(function(a,b){ return a.date<b.date?-1:(a.date>b.date?1:0); });
+  return {lines:lines, skip:skip};
+}
+/* Which lines the book already has. Written-by-hand dates are often the day
+   you paid, a few days before the bank posts it, so a match is the same
+   amount within 10 days, nearest first, one entry for one line. Then, for
+   what is left, "looks like": nearly the same amount (half a percent, or 10
+   fils), or two lines of one day that you wrote as one. Those start unticked
+   and say what they look like, so you decide.                              */
+function wioMatch(lines, entries, days){
+  days=days||10;
+  lines.forEach(function(l){ l.dupe=null; l.maybe=null; l.pair=null; });
+  var es=(entries||[]).filter(function(e){
+    return !isHidden(e) && !isAnchor(e) && dayKey(e) && Number(e.amount);
+  });
+  var used={};
+  function apart(a,e){ return Math.abs(wioDay(a)-wioDay(dayKey(e))); }
+  function close(a,b){
+    if((a<0)!==(b<0)) return false;
+    return Math.abs(a-b) <= Math.max(0.10, Math.abs(b)*0.005)+1e-9;
+  }
+  function take(P, set){
+    P.sort(function(a,b){ return a.s-b.s; });
+    P.forEach(function(p){
+      if(used[p.e.id] || p.ls.some(function(l){ return l.dupe||l.maybe; })) return;
+      used[p.e.id]=1; set(p);
+    });
+  }
+  var P=[];
+  lines.forEach(function(l){
+    if(!l.amount) return;
+    es.forEach(function(e){
+      var c=wioC(e.amount), hit=-1;
+      if(c===wioC(l.amount)) hit=0;
+      else if(l.fees && l.fees.length && l.main!=null && c===wioC(l.main)) hit=1;   /* written without the fee */
+      if(hit<0) return;
+      var d=apart(l.date,e); if(d>days) return;
+      P.push({ls:[l], e:e, s:d*2+hit});
+    });
+  });
+  take(P, function(p){ p.ls[0].dupe=p.e; });
+
+  P=[];
+  lines.forEach(function(l){
+    if(l.dupe || !l.amount) return;
+    es.forEach(function(e){
+      if(used[e.id]) return;
+      var v=Number(e.amount); if(!close(l.amount,v)) return;
+      var d=apart(l.date,e); if(d>days) return;
+      P.push({ls:[l], e:e, s:d+Math.abs(l.amount-v)/Math.abs(v)*100});
+    });
+  });
+  take(P, function(p){ p.ls[0].maybe=p.e; });
+
+  var rest=lines.filter(function(l){ return !l.dupe && !l.maybe && l.amount; });
+  P=[];
+  for(var i=0;i<rest.length;i++) for(var j=i+1;j<rest.length;j++){
+    var a=rest[i], b=rest[j];
+    if(a.date!==b.date || (a.amount<0)!==(b.amount<0)) continue;
+    var sum=Math.round((a.amount+b.amount)*100)/100;
+    es.forEach(function(e){
+      if(used[e.id]) return;
+      var v=Number(e.amount); if(!close(sum,v)) return;
+      var d=apart(a.date,e); if(d>days) return;
+      P.push({ls:[a,b], e:e, s:d+Math.abs(sum-v)/Math.abs(v)*100});
+    });
+  }
+  take(P, function(p){ p.ls[0].maybe=p.ls[1].maybe=p.e; p.ls[0].pair=p.ls[1]; p.ls[1].pair=p.ls[0]; });
+  return lines;
+}
+/* What Wio itself says you held at the end of a day: the balance after each
+   account's last line on or before that day, dollars at the fixed rate. An
+   account with nothing in the file is not in it — Wio only lists accounts
+   that moved.                                                              */
+function wioBankAt(rows, to, rate){
+  var by={};
+  rows.forEach(function(r){
+    if(!r.acct || !r.date || isNaN(r.bal)) return;
+    (by[r.acct]=by[r.acct]||[]).push(r);
+  });
+  var total=0, parts=[], unknown=[];
+  Object.keys(by).forEach(function(k){
+    var rs=by[k], cur=rs[0].cur, bal;
+    var upto=rs.filter(function(r){ return !to || r.date<=to; });
+    if(upto.length){
+      var last=upto.reduce(function(m,r){ return r.date>m?r.date:m; },"");
+      var day=upto.filter(function(r){ return r.date===last; });
+      /* the last line of a day is the one nothing else on that day follows */
+      var end=day.filter(function(r){
+        return !day.some(function(s){ return s!==r && wioC(s.bal-s.amount)===wioC(r.bal); });
+      });
+      var pick=(end.length===1?end:day).reduce(function(m,r){ return r.n>m.n?r:m; });
+      bal=pick.bal;
+    } else {
+      var first=rs.reduce(function(m,r){ return (r.date<m.date||(r.date===m.date&&r.n<m.n))?r:m; });
+      bal=Math.round((first.bal-first.amount)*100)/100;
+    }
+    var v=wioAed(bal,cur,rate);
+    parts.push({acct:k, cur:cur, bal:bal, aed:v});
+    if(v==null) unknown.push(cur); else total+=v;
+  });
+  return {total:Math.round(total*100)/100, parts:parts, unknown:unknown};
+}
+function bookAt(a, to){
+  var b=Number(a.opening)||0;
+  a.entries.forEach(function(e){
+    if(isHidden(e)) return;
+    var d=dayKey(e);
+    if(to && d && d>to) return;
+    b+=Number(e.amount)||0;
+  });
+  return Math.round(b*100)/100;
+}
+
 /* ------------------------------------------------------------- the window - */
 function openBankImport(){
   if(!can("bank")) return nope("Bank statement import is not switched on for you");
@@ -5561,6 +5799,13 @@ function openBankImport(){
             '<div class="field"><label>To</label><input id="bi-to" type="date"></div>'+
           '</div></div>'+
 
+        '<div class="bgroup" id="bi-wiowrap" style="display:none">'+
+          '<label class="chk" style="height:auto;min-height:34px;padding-top:6px;padding-bottom:6px;max-width:100%;white-space:normal"><input type="checkbox" id="bi-wio" checked> '+
+          '<b style="font-size:13px;letter-spacing:0;text-transform:none;color:var(--ink)">Combine all Wio accounts, the way WIO BANK is kept</b></label>'+
+          '<p class="hint" style="margin:6px 0 0">Money moved between your own Wio accounts and dollar ↔ dirham exchanges are left out, '+
+          'each bank fee is added to the payment it was charged on, and dollars become dirhams at <span id="bi-wiorate"></span> with the dollars in brackets.</p>'+
+          '<label class="chk" style="margin-top:6px"><input type="checkbox" id="bi-wionotes"> Also add the bank\'s notes to the details</label>'+
+        '</div>'+
         '<div class="bgroup" id="bi-acctwrap"><b>Which bank account</b><div class="bchips" id="bi-accts"></div></div>'+
         '<div class="bgroup" id="bi-curwrap"><b>Which currency</b><div class="bchips" id="bi-curs"></div></div>'+
         '<div class="bgroup" id="bi-typewrap"><b>Which kinds of transaction</b><div class="bchips" id="bi-types"></div></div>'+
@@ -5597,6 +5842,7 @@ function openBankImport(){
           'Also show the lines I already have</label>'+
         '<p class="hint" id="bi-recon"></p>'+
         '<div id="bi-prev" style="max-height:300px;overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:10px"></div>'+
+        '<div id="bi-left"></div>'+
       '</div>'+
     '</div>'+
     '<footer><span class="hint" id="bi-status" style="margin-right:auto"></span>'+
@@ -5628,11 +5874,13 @@ function openBankImport(){
     if(this.checked) $("#bi-where").value="top";
   };
   $("#bi-go").onclick=doImportNow;
+  $("#bi-wio").onchange=function(){ st.combine=this.checked; drawChoices(); refresh(); };
+  $("#bi-wionotes").onchange=function(){ st.wioNotes=this.checked; refresh(); };
   $("#bi-acct").onchange=function(){
     var id=$("#bi-acct").value;
     var next=S.accounts.filter(function(a){ return a.id===id; })[0];
     if(!next) return;
-    target=next; lsSet("bankacct", target.id);
+    target=next; lsSet("bankacct", target.id); st.acctTouched=true;
     /* the currency chips follow the account you picked — unless you have
        already set them yourself, in which case they are left alone */
     if(!st.curTouched && Object.keys(st.curs).length){
@@ -5709,7 +5957,7 @@ function openBankImport(){
       };
     });
     $("#bi-dmy").onchange=function(){ st.dmy=this.value==="1"; buildRows(true); };
-    $("#bi-showall").onchange=drawPreview;
+    $("#bi-showall").onchange=function(){ if(wioOn()) wioDraw(); else drawPreview(); };
   }
   /* every usable line in the file, before any filtering */
   function buildRows(resetFilters){
@@ -5735,12 +5983,18 @@ function openBankImport(){
       var cur = m.cur!=null ? String(r[m.cur]||"").trim().toUpperCase() : "";
       var acct= m.acct!=null ? String(r[m.acct]||"").trim() : "";
       var type= m.type!=null ? String(r[m.type]||"").trim() : "";
+      var ref = m.ref!=null ? String(r[m.ref]||"").trim() : "";
+      var oref= m.oref!=null ? String(r[m.oref]||"").trim() : "";
+      if(/^n\/a$/i.test(ref)) ref="";
+      if(/^n\/a$/i.test(oref)) oref="";
+      var bal = m.bal!=null ? parseAmount(r[m.bal]) : NaN;
       if(!d && isNaN(amt) && !details) return;
       rows.push({date:d, desc:desc, note:note, details:details||"(no description)",
-                 amount:amt, cur:cur, acct:acct, type:type,
+                 amount:amt, cur:cur, acct:acct, type:type, ref:ref, oref:oref, bal:bal, n:rows.length,
                  ok: !!d && !isNaN(amt) && amt!==0});
     });
     st.rows=rows;
+    if(resetFilters) wioDetect();
     if(resetFilters) resetChoices();
     drawChoices();
     refresh();
@@ -5797,6 +6051,12 @@ function openBankImport(){
     chipGroup("#bi-types", "#bi-typewrap", st.types, "type", function(v){
       return v+" · "+st.rows.filter(function(r){ return r.type===v; }).length;
     });
+    $("#bi-wiowrap").style.display = st.wio ? "" : "none";
+    $("#bi-wio").checked = !!st.combine;
+    $("#bi-wiorate").textContent = USD_RATE;
+    if(wioOn()){
+      ["#bi-acctwrap","#bi-curwrap","#bi-typewrap"].forEach(function(s){ $(s).style.display="none"; });
+    }
   }
   function chipGroup(sel, wrapSel, obj, kind, label){
     var keys=Object.keys(obj);
@@ -5828,6 +6088,8 @@ function openBankImport(){
     });
   }
   function refresh(){
+    if(wioOn()){ wioRefresh(); return; }
+    $("#bi-left").innerHTML="";
     markDuplicates();
     drawPreview();
   }
@@ -5923,16 +6185,151 @@ function openBankImport(){
     $("#bi-go").textContent = n? "Add "+n+" entr"+(n===1?"y":"ies")+" to "+target.name : "Add";
   }
 
+  /* ------------------------------------- Wio file, combined like WIO BANK - */
+  function wioOn(){ return !!(st.wio && st.combine); }
+  function wioDetect(){
+    var m=st.map;
+    st.wio = m.acct!=null && m.type!=null && m.ref!=null && m.cur!=null && m.bal!=null &&
+             st.rows.some(function(r){ return r.acct; });
+    st.combine = st.wio;
+    /* a Wio file belongs on the WIO BANK sheet — unless you picked one here */
+    if(st.wio && !st.acctTouched && !/\bwio\b/i.test(target.name)){
+      var w=visibleAccounts().filter(function(a){ return /\bwio\b/i.test(a.name); })[0];
+      if(w){ target=w; $("#bi-acct").value=w.id; }
+    }
+  }
+  function inRange(x){ return (!st.from || x.date>=st.from) && (!st.to || x.date<=st.to); }
+  function wioRefresh(){
+    st.plan=wioPlan(st.rows, {rate:USD_RATE, notes:!!st.wioNotes});
+    st.lines=st.plan.lines.filter(function(l){ return inRange(l) && l.amount; });
+    st.left=st.plan.skip.filter(inRange);
+    wioMatch(st.lines, target.entries, 10);
+    st.lines.forEach(function(l){ l.pick = !l.dupe && !l.maybe; });
+    wioDraw();
+  }
+  function money2(v){ return Math.abs(Number(v)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  function M(v){ return esc(fmt(v, target.currency)); }
+  function wioDraw(){
+    var dates=st.rows.filter(function(r){return r.date;}).map(function(r){return r.date;}).sort();
+    var nAcct=Object.keys(st.accts).length, nCur=Object.keys(st.curs).length;
+    $("#bi-summary").innerHTML = !dates.length ? "" :
+      "<b>"+st.rows.length+" lines</b> in this file, "+esc(fmtDate(dates[0]))+" to "+
+      esc(fmtDate(dates[dates.length-1]))+
+      (nAcct>1?", "+nAcct+" Wio accounts":"")+(nCur>1?", "+nCur+" currencies":"")+".";
+    $("#bi-fx").innerHTML="";
+    var showAll=$("#bi-showall").checked;
+    var show=st.lines.filter(function(l){ return showAll || !l.dupe || l.pick; });
+    $("#bi-prev").innerHTML='<table><thead><tr><th style="width:32px"></th><th>Date</th>'+
+      '<th>Details of payment</th><th style="text-align:right">Total</th></tr></thead><tbody>'+
+      show.map(function(l){
+        var idx=st.lines.indexOf(l), notes=[];
+        if(l.fees && l.fees.length)
+          notes.push("includes the bank fee "+esc(l.fees.map(function(f){ return f.cur+" "+money2(f.amount); }).join(" + ")));
+        if(l.cur==="USD") notes.push("USD "+esc(money2(l.native))+" at "+esc(USD_RATE));
+        if(l.kind==="fxdiff") notes.push("an exchange that was not exactly at "+esc(USD_RATE));
+        if(l.dupe) notes.push("already there: "+esc(UP(l.dupe.details||""))+" · "+esc(fmtDate(dayKey(l.dupe)))+
+          (wioC(l.dupe.amount)!==wioC(l.amount) ? " · "+M(l.dupe.amount)+", written without the fee" : ""));
+        if(l.maybe) notes.push('<b style="color:var(--warn)">looks like</b> '+esc(UP(l.maybe.details||""))+" "+
+          M(l.maybe.amount)+" · "+esc(fmtDate(dayKey(l.maybe)))+
+          (l.pair ? " — together with the other "+esc(UP(l.pair.details))+" line" : "")+
+          " — tick it only if it is new");
+        return '<tr'+(l.dupe?' style="opacity:.5"':"")+'><td>'+
+          '<input type="checkbox" data-wl="'+idx+'"'+(l.pick?" checked":"")+' style="width:19px;height:19px"></td>'+
+          '<td style="white-space:nowrap">'+esc(fmtDate(l.date))+'</td>'+
+          '<td>'+esc(l.details)+(notes.length?'<br><span class="hint">'+notes.join(" · ")+'</span>':"")+'</td>'+
+          '<td class="n" style="color:'+(l.amount<0?"var(--neg)":"var(--pos)")+'">'+M(l.amount)+'</td></tr>';
+      }).join("")+'</tbody></table>'+
+      (show.length?"":'<p class="hint" style="padding:16px;text-align:center">'+
+        (st.lines.length ? "Everything in these dates is already in "+esc(target.name)+"." : "Nothing in these dates.")+'</p>');
+    $$("#bi-prev [data-wl]").forEach(function(c){ c.onchange=wioCount; });
+
+    /* what was left out, and why — nothing disappears without a reason */
+    var L=st.left||[], own=0, fx=0, cur=0, nRows=0;
+    L.forEach(function(g){ nRows+=g.rows.length; if(g.why==="own") own++; else if(g.why==="fx") fx++; else cur++; });
+    var nFees=0; (st.lines||[]).forEach(function(l){ nFees+=(l.fees||[]).length; });
+    var bits=[];
+    if(own) bits.push(own+" move"+(own===1?"":"s")+" between your own accounts");
+    if(fx) bits.push(fx+" exchange"+(fx===1?"":"s"));
+    if(cur) bits.push(cur+" in a currency with no fixed rate");
+    $("#bi-left").innerHTML = (!L.length && !nFees) ? "" :
+      '<details style="margin-top:10px"><summary style="cursor:pointer;font-size:12.5px;color:var(--ink-3)">'+
+        (L.length?'<b>'+nRows+' lines left out</b> — '+esc(bits.join(", ")):"")+
+        (nFees?(L.length?" · ":"")+nFees+" fee"+(nFees===1?"":"s")+" added to "+(nFees===1?"its payment":"their payments"):"")+
+      '</summary>'+
+      (L.length?'<div style="border:1px solid var(--line);border-radius:10px;margin-top:8px;overflow:auto;max-height:240px" id="bi-prevleft">'+
+        '<table style="width:100%;border-collapse:collapse;font-size:12px">'+
+        L.map(function(g){
+          var why = g.why==="own" ? "moved between your own Wio accounts"
+                  : g.why==="fx" ? "exchanged between your own accounts"+
+                      (g.diff ? " (difference "+M(g.diff)+(Math.abs(g.diff)>=1?", kept as a line":", too small to keep")+")" : "")+
+                      (g.unknown ? " (no fixed rate for "+esc(g.rows.map(function(r){return r.cur;}).filter(function(c){return c!=="AED"&&c!=="USD";}).join(", "))+")" : "")
+                  : "in "+esc(g.rows[0].cur)+" — no fixed rate to turn it into dirhams, add it by hand";
+          return '<tr><td style="padding:6px 9px;white-space:nowrap;vertical-align:top;border-bottom:1px solid var(--line-2)">'+esc(fmtDate(g.date))+'</td>'+
+            '<td style="padding:6px 9px;border-bottom:1px solid var(--line-2)">'+g.rows.map(function(r){
+              return esc(UP(r.desc||r.note||""))+' <span class="hint">…'+esc(String(r.acct).slice(-4))+'</span> '+
+                '<b style="color:'+(r.amount<0?"var(--neg)":"var(--pos)")+'">'+esc(r.cur)+" "+(r.amount<0?"-":"+")+money2(r.amount)+'</b>';
+            }).join("<br>")+'<br><span class="hint">'+why+'</span></td></tr>';
+        }).join("")+'</table></div>':"")+
+      '</details>';
+    wioCount();
+  }
+  function wioCount(){
+    $$("#bi-prev [data-wl]").forEach(function(c){ var l=st.lines[+c.dataset.wl]; if(l) l.pick=c.checked; });
+    var picked=st.lines.filter(function(l){ return l.pick; });
+    var n=picked.length;
+    $("#bi-go").disabled=!n;
+    $("#bi-go").textContent = n? "Add "+n+" entr"+(n===1?"y":"ies")+" to "+target.name : "Add";
+
+    /* the bank's own figure against the book's, on the last day chosen */
+    var dates=st.rows.filter(function(r){return r.date;}).map(function(r){return r.date;}).sort();
+    var to=st.to || dates[dates.length-1] || "";
+    var bank=wioBankAt(st.rows, to, USD_RATE);
+    var add=0; picked.forEach(function(l){ if(!to || l.date<=to) add+=l.amount; });
+    add=Math.round(add*100)/100;
+    var book=Math.round((bookAt(target,to)+add)*100)/100;
+    var diff=Math.round((bank.total-book)*100)/100;
+    var hasUsd=bank.parts.some(function(p){ return p.cur==="USD"; });
+    var shown=bank.parts.filter(function(p){ return Math.abs(p.bal)>=0.005; });
+    $("#bi-recon").innerHTML = !to ? "" :
+      (n?"The "+n+" ticked come to <b>"+esc(fmt(add,target.currency,{plus:true}))+"</b>. ":"")+
+      "Wio on "+esc(fmtDate(to))+": <b>"+M(bank.total)+"</b>"+
+      (shown.length?" ("+esc(shown.map(function(p){ return p.cur+" "+money2(p.bal); }).join(" + "))+
+        (hasUsd?", dollars at "+esc(USD_RATE):"")+")":"")+". "+
+      esc(target.name)+" up to that day"+(n?", with these":"")+": <b>"+M(book)+"</b>. "+
+      (Math.abs(diff)<0.05 ? '<b style="color:var(--pos)">They match.</b>'
+       : Math.abs(diff)<1 ? '<b style="color:var(--pos)">They match</b> to within '+M(Math.abs(diff))+' of rounding.'
+       : '<b style="color:var(--warn)">Difference '+esc(fmt(diff,target.currency,{plus:true}))+'</b> — usually card payments you have written that are not on the statement yet, or something written with a different amount.')+
+      (bank.unknown.length?" "+esc(bank.unknown.join(", "))+" accounts are not counted (no fixed rate).":"")+
+      ' <span class="hint">Only accounts that appear in the file are counted.</span>';
+
+    var neu=st.lines.filter(function(l){ return !l.dupe && !l.maybe; }).length;
+    var dup=st.lines.filter(function(l){ return l.dupe; }).length;
+    var may=st.lines.filter(function(l){ return l.maybe; }).length;
+    var nLeft=0; (st.left||[]).forEach(function(g){ nLeft+=g.rows.length; });
+    var bits=['<b>'+neu+' new</b>'];
+    if(dup) bits.push(dup+" already here");
+    if(may) bits.push(may+" look like ones you have");
+    if(nLeft) bits.push(nLeft+" left out");
+    setStatus(bits.join(" · "));
+  }
+
   function doImportNow(){
-    var picked=$$("#bi-prev [data-bi]:checked").map(function(c){ return st.rows[+c.dataset.bi]; })
-      .filter(function(r){ return r && r.ok && !r.dupe; });
+    var picked;
+    if(wioOn()){
+      picked=(st.lines||[]).filter(function(l){ return l.pick && l.date && l.amount; })
+        .map(function(l){ return {date:l.date, details:l.details, amount:l.amount}; });
+    } else {
+      picked=$$("#bi-prev [data-bi]:checked").map(function(c){ return st.rows[+c.dataset.bi]; })
+        .filter(function(r){ return r && r.ok && !r.dupe; })
+        .map(function(r){ return {date:r.date, details:finalDetails(r), amount:finalAmount(r)}; });
+    }
     if(!picked.length) return;
     picked.sort(function(a,b){ return a.date<b.date?-1:(a.date>b.date?1:0); });
     var keepTop=$("#bi-keeptop").checked;
     var where = keepTop ? "top" : $("#bi-where").value;
     var rows=picked.map(function(r){
-      return {id:uid(), date:r.date, details:finalDetails(r), payBy:"BANK",
-              amount:finalAmount(r), tag:""};
+      return {id:uid(), date:r.date, details:r.details, payBy:"BANK",
+              amount:r.amount, tag:""};
     });
     var added=rows.length;
     if(keepTop){                       /* the two spacer rows travel with the block */
@@ -7704,11 +8101,24 @@ function bind(){
   startLoops();
 }
 
+/* ▲ / ▼ beside the date when adding: a day forward or back */
+function stepAddDate(n){
+  var el=$("#f-date"); if(!el) return;
+  var d=parseDate(el.value)||todayISO(), p=d.split("-");
+  var t=new Date(Date.UTC(+p[0],+p[1]-1,+p[2]+n));
+  el.value=iso(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate());
+  el.dispatchEvent(new Event("input",{bubbles:true}));
+  el.dispatchEvent(new Event("change",{bubbles:true}));
+}
+
 /* =============================================================== BOOT ==== */
 function showApp(){
   $("#gate").classList.remove("show");
   $("#app").classList.add("show");
   $("#f-date").value=todayISO();
+  $$("#f-dstep [data-step]").forEach(function(b){
+    b.onclick=function(){ stepAddDate(+b.dataset.step); };
+  });
   renderAll(); setNet(Q.length?"saving":"live");
   startSignal();
 }
