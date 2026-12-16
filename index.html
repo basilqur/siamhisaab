@@ -2215,6 +2215,29 @@ function fxHeroNote(aed,o){
   return '<span class="fxhero">also in the bank: <b>'+h.map(function(c){ return esc(fmt(o[c],c)); }).join("</b> · <b>")+'</b>'+
     (all!=null?' · all in AED ≈ <b>'+esc(fmt(all,"AED"))+'</b> <i>('+esc(fxRateNote(o))+')</i>':'')+'</span>';
 }
+/* A bank-only account that holds dollars or euros (FAB BANK) has no use for
+   a cash card — it is always 0. Instead: everything it holds, in dirhams. */
+function allCurCard(a, t, ca){
+  var held=fxHeld(t.fx);
+  if(!held.length || ca) return "";
+  var cashUsed=a.entries.some(function(e){
+    return !isHidden(e) && String(e.payBy||"").toUpperCase()!=="BANK" && (Number(e.amount) || isForeign(e));
+  });
+  if(cashUsed) return "";
+  var total=Number(t.bal)||0, parts=[esc(fmt(t.bal,a.currency))], missing=[];
+  held.forEach(function(c){
+    var r=fxAedRate(c);
+    if(r){ total+=t.fx[c]*r; parts.push(esc(fmt(t.fx[c],c))+" @ "+esc(r)); }
+    else missing.push(c);
+  });
+  total=Math.round(total*100)/100;
+  var sub=parts.join(" + ");
+  if(missing.length) sub+=' · <b style="color:var(--warn)">'+esc(missing.map(function(c){ return fmt(t.fx[c],c); }).join(", "))+
+    ' not in it</b> — '+(isAdmin()?"<span class='setbal' data-eurrate='1'>set a euro rate</span>":"no euro rate set yet");
+  return '<div class="card"><div class="k">All currencies — in '+esc(a.currency)+'</div>'+
+    '<div class="v num '+(total<0?"neg":"")+'">'+esc(fmt(total,a.currency))+usdOf(total,a.currency)+'</div>'+
+    '<div class="s">'+sub+'</div></div>';
+}
 function renderStats(){
   var a=acct();
   if(isCars()){
@@ -2251,11 +2274,16 @@ function renderStats(){
          (t.hidden?' · <b style="color:var(--ink-3)">'+t.hidden+" not counted</b>":"")+fxHeroNote(t.bal,t.fx))+
     card("","Money in",fmt(t.in,a.currency),"pos","all credits")+
     card("","Money out",fmt(t.out,a.currency),"neg","all debits")+
+    (allCurCard(a,t,ca) ||
     card("","Cash balance",fmt(t.cash,a.currency)+usdOf(t.cash,a.currency),t.cash<0?"neg":"",
-         (ca?"opening "+fmt(ca.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='CASH'>set balance</span>")+
+         (ca?"opening "+fmt(ca.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='CASH'>set balance</span>"))+
     card("","Bank balance",fmt(t.bank,a.currency)+usdOf(t.bank,a.currency)+fxCardLines(t.fx),t.bank<0?"neg":"",
          (ba?"opening "+fmt(ba.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='BANK'>set balance</span>");
   $$("#stats [data-setbal]").forEach(function(b){ b.onclick=function(){ openBalances(S.activeId); }; });
+  $$("#stats [data-eurrate]").forEach(function(b){ b.onclick=function(){
+    openAdmin({tab:"money"});
+    setTimeout(function(){ var i=$("#ad-eur"); if(i) i.focus(); },80);
+  }; });
   $("#brandsub").textContent=(AUTH.user?AUTH.user+" · ":"")+a.name;
   function card(c,k,v,vc,s){ return '<div class="card '+c+'"><div class="k">'+k+'</div><div class="v num '+vc+'">'+v+'</div><div class="s">'+s+'</div></div>'; }
 }
@@ -6616,7 +6644,19 @@ function openFabImport(firstFiles){
   var target=fabTarget();
   if(!target) return nope("There is no account you can import into");
   var NAMES=lsGet("fabnames",{})||{};
+  var OPTS=lsGet("fabopts",{})||{};
   var st={files:[], from:"", to:"", lines:[], left:[], usd:"aed", eurRate:0, purpose:true};
+  /* the way this sheet already keeps dollars wins — otherwise next month's
+     lines would not be recognised as the ones already there */
+  function usdWay(){
+    var held=fxTotals(target.entries), kept=target.entries.some(function(e){ return fxOf(e).USD; });
+    var conv=target.entries.some(function(e){ return /\(\$[\d,.]+\)/.test(e.details||"") && Number(e.amount); });
+    if(kept && !conv) return "keep";
+    if(conv && !kept) return "aed";
+    return OPTS.usd==="keep" ? "keep" : "aed";
+  }
+  st.usd=usdWay();
+  if(Number(OPTS.eurRate)>0) st.eurRate=Number(OPTS.eurRate);
 
   openModal('<header><div><h3>Import FAB statements</h3>'+
       '<p>One Excel file per FAB account — drop them all in together</p></div>'+
@@ -6666,12 +6706,12 @@ function openFabImport(firstFiles){
               return '<option value="'+esc(a.id)+'"'+(a.id===target.id?" selected":"")+'>'+esc(a.name)+'</option>'; }).join("")+
           '</select></div>'+
           '<div class="field"><label>Dollars</label><select id="fi-usd">'+
-            '<option value="aed">Into dirhams at '+esc(USD_RATE)+', like WIO BANK</option>'+
-            '<option value="keep">Keep as dollars</option></select></div>'+
+            '<option value="aed"'+(st.usd==="aed"?" selected":"")+'>Into dirhams at '+esc(USD_RATE)+', like WIO BANK</option>'+
+            '<option value="keep"'+(st.usd==="keep"?" selected":"")+'>Keep as dollars</option></select></div>'+
           '<div class="field"><label>Euros</label><div style="display:flex;gap:6px">'+
             '<select id="fi-eur" style="flex:1"><option value="keep">Keep as euros</option>'+
-            '<option value="aed">Into dirhams at…</option></select>'+
-            '<input id="fi-eurrate" type="text" inputmode="decimal" placeholder="rate" style="width:80px;display:none"></div></div>'+
+            '<option value="aed"'+(st.eurRate?" selected":"")+'>Into dirhams at…</option></select>'+
+            '<input id="fi-eurrate" type="text" inputmode="decimal" placeholder="rate" value="'+(st.eurRate||"")+'" style="width:80px;'+(st.eurRate?"":"display:none")+'"></div></div>'+
         '</div>'+
         '<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;align-items:flex-start">'+
           '<label class="chk fi-chk" id="fi-openwrap"><input type="checkbox" id="fi-open"> <span id="fi-opentxt"></span></label>'+
@@ -6700,7 +6740,7 @@ function openFabImport(firstFiles){
   $("#fi-file").onchange=function(){ if(this.files.length) addFiles([].slice.call(this.files)); this.value=""; };
   $("#fi-acct").onchange=function(){
     var n=S.accounts.filter(function(a){ return a.id===$("#fi-acct").value; })[0];
-    if(n){ target=n; refresh(true); }
+    if(n){ target=n; st.usd=usdWay(); $("#fi-usd").value=st.usd; $("#fi-open").dataset.touched=""; refresh(true); }
   };
   $("#fi-usd").onchange=function(){ st.usd=this.value; refresh(true); };
   $("#fi-eur").onchange=function(){
@@ -6799,12 +6839,18 @@ function openFabImport(firstFiles){
     var before=st.from ? fabDayBefore(st.from) : "";
     st.open=openingAt(before);
     var empty=!target.entries.some(function(e){ return !isHidden(e) && (Number(e.amount) || isForeign(e)); });
+    /* the first version put the starting balance in the account's opening,
+       where it counts in the total but not as bank money: offer to move it */
+    st.move = !!st.open.known && Math.abs((Number(target.opening)||0)-st.open.aed)<0.005 && st.open.aed!==0 && !anchorOf(target,"BANK");
     var ob=$("#fi-open");
-    if(resetTicks && ob.dataset.touched!=="1") ob.checked = empty && st.open.known;
+    if(resetTicks && ob.dataset.touched!=="1") ob.checked = (empty || st.move) && st.open.known;
     ob.onchange=function(){ ob.dataset.touched="1"; count(); };
     $("#fi-openwrap").style.display = st.open.known ? "" : "none";
-    $("#fi-opentxt").innerHTML = 'Start '+esc(target.name)+' from what FAB held on '+esc(fmtDate(before))+': <b>'+
-      esc(openText(st.open))+'</b>'+(empty?"":' <span style="color:var(--warn)">— '+esc(target.name)+' already has entries; this replaces its opening</span>');
+    $("#fi-opentxt").innerHTML = st.move
+      ? 'Move '+esc(target.name)+'\'s opening of <b>'+esc(fmt(st.open.aed,target.currency))+'</b> into its bank balance, dated '+
+        esc(fmtDate(before))+' <span class="hint">— the balance stays the same; the bank balance card stops showing minus</span>'
+      : 'Start '+esc(target.name)+'\'s bank balance from what FAB held on '+esc(fmtDate(before))+': <b>'+
+        esc(openText(st.open))+'</b>'+(empty?"":' <span style="color:var(--warn)">— '+esc(target.name)+' already has entries; this replaces its opening</span>');
     draw();
   }
   /* per account, the balance at the end of a day; a dirham figure (dollars at
@@ -6896,14 +6942,19 @@ function openFabImport(firstFiles){
     var useOpen=$("#fi-open").checked && st.open.known;
     var go=$("#fi-go");
     go.disabled=!n && !useOpen;
-    go.textContent = n ? "Add "+n+" entr"+(n===1?"y":"ies")+" to "+target.name : (useOpen?"Set the starting balance":"Add");
+    go.textContent = n ? "Add "+n+" entr"+(n===1?"y":"ies")+" to "+target.name
+      : (useOpen ? (st.move ? "Move it into the bank balance" : "Set the starting balance") : "Add");
 
     /* FAB's figure against the book's, on the "To" day, in each currency */
     var to=st.to, bank=openingAt(to);
     var book=bookAt(target,to), bfx=bookFxAt(target,to);
     if(useOpen){
-      book=book-(Number(target.opening)||0)+st.open.aed;
-      FX_CURS.forEach(function(c){ bfx[c]+=st.open.fx[c]; });
+      var anc=anchorOf(target,"BANK");
+      book=book-(Number(target.opening)||0)-(anc && (!to || !dayKey(anc) || dayKey(anc)<=to) ? Number(anc.amount)||0 : 0)+st.open.aed;
+      FX_CURS.forEach(function(c){
+        var had=fxOpening(c); if(had) bfx[c]-=(fxOf(had)[c]||0);
+        bfx[c]+=st.open.fx[c];
+      });
     }
     picked.forEach(function(l){
       if(to && l.date>to) return;
@@ -6965,20 +7016,8 @@ function openFabImport(firstFiles){
       rows.push({id:uid(), date:"", details:"", payBy:"BANK", amount:0, tag:""});
       rows.push({id:uid(), date:"", details:"", payBy:"BANK", amount:0, tag:""});
     }
-    if(useOpen){
-      /* dollars or euros held on the day before: their own opening lines, at the bottom */
-      var before=fabDayBefore(st.from);
-      FX_CURS.forEach(function(c){
-        if(Math.abs(st.open.fx[c])<0.005) return;
-        var m={}; m[c]=st.open.fx[c];
-        rows.push({id:uid(), date:before, details:"OPENING "+c+" BALANCE (FAB)", payBy:"BANK", amount:0, tag:withFx("",m,0)});
-      });
-      var old=Number(target.opening)||0;
-      if(Math.abs(old-st.open.aed)>=0.005){
-        target.opening=st.open.aed; if(DB.accounts[target.id]) DB.accounts[target.id].opening=st.open.aed;
-        op({t:"account", op:"edit", id:target.id, field:"opening", val:st.open.aed, old:old});
-      }
-    }
+    lsSet("fabopts", {usd:st.usd, eurRate:st.eurRate||0});
+    if(useOpen) setOpening();
     if(rows.length){
       var base=target.entries.reduce(function(m,x){ return Math.min(m,x.pos); },0);
       rows.forEach(function(r,i){
@@ -6994,6 +7033,47 @@ function openFabImport(firstFiles){
     closeModal(); rebuild(); renderAll();
     toast((added?"Added "+added+" entr"+(added===1?"y":"ies")+" to "+target.name:"Set "+target.name+"'s starting balance")+
       (useOpen && added?", starting from "+openText(st.open):"")+(learned?" · remembered "+learned+" name"+(learned===1?"":"s"):""));
+  }
+
+  /* The starting balance is bank money, so it is a BANK opening line — the
+     same kind "set balance" makes — dated the day before "From", at the
+     bottom of the sheet. Dollars or euros held then get their own opening
+     line. Running it again changes those lines; it never adds a second.  */
+  function fxOpening(c){
+    return target.entries.filter(function(e){
+      return new RegExp("^OPENING "+c+" BALANCE \\(FAB\\)$").test(e.details||"") && fxOf(e)[c]!=null;
+    })[0]||null;
+  }
+  function setOpening(){
+    var before=fabDayBefore(st.from), now=new Date().toISOString();
+    var old=Number(target.opening)||0;
+    if(old){
+      target.opening=0; if(DB.accounts[target.id]) DB.accounts[target.id].opening=0;
+      op({t:"account", op:"edit", id:target.id, field:"opening", val:0, old:old});
+    }
+    var bottom=target.entries.reduce(function(m,x){ return Math.max(m,Number(x.pos)||0); },0);
+    function put(e){
+      bottom++;
+      DB.entries[e.id]=Object.assign({accountId:target.id, pos:bottom, deleted:"", createdBy:AUTH.user, createdAt:now,
+        updatedBy:AUTH.user, updatedAt:now}, e);
+      op({t:"addEntry", e:Object.assign({accountId:target.id}, e)});
+      op({t:"update", id:e.id, field:"pos", val:bottom});
+    }
+    function change(e, field, val){
+      if(String(e[field])===String(val)) return;
+      var was=e[field]; DB.entries[e.id][field]=val;
+      op({t:"update", id:e.id, field:field, val:val, old:was});
+    }
+    var anc=anchorOf(target,"BANK");
+    if(anc){ change(anc,"amount",st.open.aed); change(anc,"date",before); }
+    else if(Math.abs(st.open.aed)>=0.005)
+      put({id:uid(), date:before, details:"OPENING BANK BALANCE", payBy:"BANK", amount:st.open.aed, tag:"anchor"});
+    FX_CURS.forEach(function(c){
+      var had=fxOpening(c), v=Math.round((st.open.fx[c]||0)*100)/100, m={}; m[c]=v;
+      if(had){ change(had,"tag",withFx(had.tag,m,0)); change(had,"date",before); }
+      else if(Math.abs(v)>=0.005)
+        put({id:uid(), date:before, details:"OPENING "+c+" BALANCE (FAB)", payBy:"BANK", amount:0, tag:withFx("",m,0)});
+    });
   }
 
   if(firstFiles && firstFiles.length) addFiles(firstFiles);
@@ -8075,6 +8155,7 @@ function openAdmin(resume){
     b.onclick=function(){ tab=b.dataset.at; $$("#ad-tabs .subtab").forEach(function(x){x.classList.toggle("on",x===b);}); draw(); };
   });
   $("#ad-save").onclick=save;
+  $$("#ad-tabs .subtab").forEach(function(x){ x.classList.toggle("on", x.dataset.at===tab); });
   if(repaired) dirty=true;
   if(dirty){ $("#ad-save").disabled=false; $("#ad-note").textContent=repaired?"List rebuilt — press save to keep it":"Not saved yet"; }
   draw();
