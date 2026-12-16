@@ -2247,6 +2247,26 @@ function fxAllNote(aed,o){
   var all=fxAllInAed(aed,o); if(all==null) return "";
   return '<span class="fxhero">all in AED ≈ <b>'+esc(fmt(all,"AED"))+'</b> <i>('+esc(fxRateNote(o))+')</i></span>';
 }
+function usdStray(a){
+  if(keepsUsd(a)) return [];
+  return a.entries.filter(function(e){ return usdOnly(e) && !isHidden(e); });
+}
+function fixUsdLines(){
+  var a=acct(), list=usdStray(a); if(!list.length || !canWrite()) return;
+  var tot=0; list.forEach(function(e){ tot+=fxOf(e).USD; });
+  if(!confirm("Turn the "+list.length+" dollar line"+(list.length===1?"":"s")+" in "+a.name+" into dirhams at "+USD_RATE+"?\n\n"+
+    fmt(tot,"USD")+" becomes "+fmt(Math.round(tot*USD_RATE*100)/100,"AED")+", with the dollars in brackets after each line's details.")) return;
+  list.forEach(function(e){
+    var w=usdAsAed(e), de=DB.entries[e.id]; if(!de) return;
+    var od=de.details, oa=de.amount;
+    de.amount=w.amount; de.details=w.details; de.tag=w.tag; de.updatedBy=AUTH.user; de.updatedAt=new Date().toISOString();
+    op({t:"update", id:e.id, field:"amount", val:w.amount, old:oa});
+    op({t:"update", id:e.id, field:"tag", val:w.tag});
+    if(w.details!==od) op({t:"update", id:e.id, field:"details", val:w.details, old:od});
+  });
+  rebuild(); renderAll();
+  toast(list.length+" dollar line"+(list.length===1?"":"s")+" now in dirhams at "+USD_RATE);
+}
 function heroCurrencies(t, a){
   function one(v, c, extra){
     return '<span class="mc '+(v<0?"neg":"pos")+'">'+esc(fmt(v,c))+(extra||"")+'</span>';
@@ -2290,7 +2310,9 @@ function renderStats(){
       ? card("hero", esc(a.name)+" — balance", heroCurrencies(t,a), "multi",
              t.n+(t.n===1?" entry":" entries")+(a.opening?" · opening "+fmt(a.opening,a.currency):"")+
              (t.hidden?' · <b style="color:var(--ink-3)">'+t.hidden+" not counted</b>":"")+
-             (allCurCard(a,t,ca) ? "" : fxAllNote(t.bal,t.fx)))
+             (allCurCard(a,t,ca) ? "" : fxAllNote(t.bal,t.fx))+
+             (usdStray(a).length && canWrite() ? '<span class="fxhero"><span class="setbal" data-fixusd="1">turn the '+usdStray(a).length+
+               ' dollar line'+(usdStray(a).length===1?"":"s")+' into dirhams at '+esc(USD_RATE)+'</span> — the way '+esc(a.name)+' is written</span>' : ""))
       : card("hero", esc(a.name)+" — balance", fmt(t.bal,a.currency)+usdOf(t.bal,a.currency), t.bal<0?"neg":"pos",
          t.n+(t.n===1?" entry":" entries")+(a.opening?" · opening "+fmt(a.opening,a.currency):"")+
          (t.hidden?' · <b style="color:var(--ink-3)">'+t.hidden+" not counted</b>":"")+fxHeroNote(t.bal,t.fx)))+
@@ -2302,6 +2324,7 @@ function renderStats(){
     card("","Bank balance",fmt(t.bank,a.currency)+usdOf(t.bank,a.currency)+fxCardLines(t.fx),t.bank<0?"neg":"",
          (ba?"opening "+fmt(ba.amount,a.currency)+" · ":"")+"<span class='setbal' data-setbal='BANK'>set balance</span>");
   $$("#stats [data-setbal]").forEach(function(b){ b.onclick=function(){ openBalances(S.activeId); }; });
+  $$("#stats [data-fixusd]").forEach(function(b){ b.onclick=fixUsdLines; });
   $$("#stats [data-eurrate]").forEach(function(b){ b.onclick=function(){
     openAdmin({tab:"money"});
     setTimeout(function(){ var i=$("#ad-eur"); if(i) i.focus(); },80);
@@ -2816,6 +2839,22 @@ function canTarget(id){
   if(acctLocked(id)) return nope(a.name+" is locked — ask BASIL to unlock it"), false;
   return true;
 }
+/* Does this sheet keep dollars as dollars (FAB BANK), or write them in
+   dirhams at the fixed rate with "($x)" (SIAM, WIO BANK, everything else)? */
+function usdOnly(e){
+  var f=fxOf(e), k=Object.keys(f);
+  return !Number(e.amount) && k.length===1 && k[0]==="USD" && !fxRateOf(e);
+}
+function keepsUsd(a){
+  var kept=a.entries.some(function(e){ return usdOnly(e) && !isHidden(e); });
+  var conv=a.entries.some(function(e){ return Number(e.amount) && /\(\$[\d,.]+\)/.test(e.details||""); });
+  return kept && !conv;
+}
+/* a dollar line written the dirham way: AED at the rate, the dollars in brackets */
+function usdAsAed(e){
+  var v=fxOf(e).USD;
+  return {amount:Math.round(v*USD_RATE*100)/100, details:withUsdNote(UP(e.details||""), v), tag:withFx(e.tag, {}, 0)};
+}
 function copyEntries(ids, toId){
   if(!canWrite()) return;
   if(!canTarget(toId)) return;
@@ -2823,11 +2862,13 @@ function copyEntries(ids, toId){
   var list=ids.map(function(id){ return DB.entries[id]; }).filter(Boolean);
   if(!list.length) return;
   var base=target.entries.reduce(function(m,x){ return Math.min(m,x.pos); },0);
-  var made=[];
+  var made=[], conv=0;
   list.forEach(function(e,i){
     var p=base-list.length+i;
     var c={id:uid(), accountId:toId, date:e.date, details:UP(e.details), payBy:e.payBy,
            amount:Number(e.amount)||0, tag:noCp(e.tag)};
+    /* from FAB (dollars kept) into a sheet that writes dollars in dirhams */
+    if(usdOnly(e) && !keepsUsd(target)){ var w=usdAsAed(c); c.amount=w.amount; c.details=w.details; c.tag=w.tag; conv++; }
     DB.entries[c.id]=Object.assign({pos:p, deleted:"", createdBy:AUTH.user, createdAt:new Date().toISOString(),
       updatedBy:AUTH.user, updatedAt:new Date().toISOString()}, c);
     op({t:"addEntry", e:c});
@@ -2836,7 +2877,7 @@ function copyEntries(ids, toId){
   });
   clearPick(); rebuild(); renderAll();
   toast(list.length+(list.length===1?" entry":" entries")+" copied to "+target.name+
-        " — the original"+(list.length===1?" is still here":"s are still here"),
+        (conv ? " — "+(conv===list.length?"":conv+" ")+"in dirhams at "+USD_RATE : " — the original"+(list.length===1?" is still here":"s are still here")),
     function(){
       made.forEach(function(id){ delete DB.entries[id]; op({t:"delete", id:id}); });
       rebuild(); renderAll(); toast("Copy undone");
@@ -7678,7 +7719,16 @@ function openCopyPicker(id){
     if(bid===e.id || !Array.isArray(COPYMATCH[bid])) return;
     COPYMATCH[bid].forEach(function(x){ takenBy[x.e.id]=bid; });
   });
-  var amt=Number(e.amount)||0, day=dayKey(e);
+  /* a line kept in dollars or euros is worth its dirhams at the rate (dollars
+     at the fixed rate; euros at the set rate, if there is one) */
+  function aedVal(x){
+    if(Number(x.amount)) return Number(x.amount);
+    var f=fxOf(x), k=Object.keys(f); if(k.length!==1) return 0;
+    var r=fxAedRate(k[0]); return r ? Math.round(f[k[0]]*r*100)/100 : null;
+  }
+  var foreign=!Number(e.amount) && isForeign(e);
+  var amt=aedVal(e), neg=amtNeg(e), day=dayKey(e);
+  var fxv=foreign ? fxOf(e)[Object.keys(fxOf(e))[0]] : 0;
   function dayDiff(d){ var a=Date.parse(day), b=Date.parse(d); return (isNaN(a)||isNaN(b)) ? 9999 : Math.abs(a-b)/864e5; }
   var pool=[];
   S.accounts.forEach(function(a){
@@ -7697,7 +7747,8 @@ function openCopyPicker(id){
                '<button class="tbtn primary" id="cpk-save">Save</button>'
              :'<button class="tbtn primary" data-close>Close</button>')+
     '</footer>');
-  $("#cpk-sub").textContent=bank.name+" · "+fmtDate(e.date)+" · "+UP(e.details||"")+" · "+fmt(amt,bank.currency)+
+  $("#cpk-sub").textContent=bank.name+" · "+fmtDate(e.date)+" · "+UP(e.details||"")+" · "+
+    (foreign ? fxText(e)+(amt!=null?" (≈ "+fmt(amt,bank.currency)+")":"") : fmt(amt,bank.currency))+
     (none?" · marked: nothing to copy":"");
   function draw(){
     var q=String($("#cpk-q").value||"").trim().toLowerCase();
@@ -7707,13 +7758,19 @@ function openCopyPicker(id){
         var hay=(o.a.name+" "+(o.e.details||"")+" "+fmtDate(o.e.date)+" "+o.e.amount+" "+Math.abs(o.e.amount).toFixed(2)).toLowerCase();
         return hay.indexOf(q)>-1 || hay.indexOf(q.replace(/,/g,""))>-1;      /* "20,386" finds 20386.19 */
       }
-      /* without a search: same direction, within a month, not bigger than the bank line */
-      return (Number(o.e.amount)<0)===(amt<0) && o.dd<=31 && Math.abs(o.e.amount)<=Math.abs(amt)+0.005;
+      /* without a search: same direction, within a month, not bigger than the
+         bank line (in dirhams; a euro line with no rate set: any size) */
+      var v=aedVal(o.e);
+      if(amtNeg(o.e)!==neg || o.dd>31) return false;
+      if(foreign && mentionsAmount(o.e.details, fxv)) return true;
+      return amt==null || v==null || Math.abs(v)<=Math.abs(amt)+0.05;
     });
+    function near(o){ var v=aedVal(o.e); return (amt==null||v==null) ? 0 : Math.abs(Math.abs(v)-Math.abs(amt)); }
     list.sort(function(x,y){
       if(!!picked[y.e.id]-!!picked[x.e.id]) return !!picked[y.e.id]-!!picked[x.e.id];
+      if(foreign){ var mx=mentionsAmount(x.e.details,fxv), my=mentionsAmount(y.e.details,fxv); if(mx!==my) return my-mx; }
       if(x.dd!==y.dd) return x.dd-y.dd;
-      return Math.abs(Math.abs(x.e.amount)-Math.abs(amt))-Math.abs(Math.abs(y.e.amount)-Math.abs(amt));
+      return near(x)-near(y);
     });
     var more=list.length>80; list=list.slice(0,80);
     $("#cpk-list").innerHTML = list.length ? list.map(function(o){
@@ -7732,12 +7789,19 @@ function openCopyPicker(id){
     sum();
   }
   function sum(){
-    var ids=Object.keys(picked), t=0;
-    ids.forEach(function(id){ if(idx[id]) t+=Number(idx[id].e.amount)||0; });
-    var diff=Math.round((Math.abs(t)-Math.abs(amt))*100)/100;
-    $("#cpk-sum").innerHTML = ids.length
-      ? ids.length+' picked · '+esc(fmt(t,bank.currency))+(Math.abs(diff)<0.01?' · <b style="color:var(--pos)">same as the bank line</b>':' · '+(diff>0?'more':'less')+' than the bank line by '+esc(fmt(Math.abs(diff),bank.currency)))
-      : 'Nothing picked';
+    var ids=Object.keys(picked), t=0, unknown=false;
+    ids.forEach(function(id){ if(!idx[id]) return; var v=aedVal(idx[id].e); if(v==null) unknown=true; else t+=v; });
+    t=Math.round(t*100)/100;
+    var line = foreign ? fxText(e).replace(/^[+-]/,"")+(amt!=null?" = "+fmt(Math.abs(amt),bank.currency)+" at "+fxAedRate(Object.keys(fxOf(e))[0]):"") : "";
+    var verdict;
+    if(amt==null || unknown) verdict = foreign ? ' · the bank line is '+esc(line)+' — no euro rate set to compare' : '';
+    else {
+      var diff=Math.round((Math.abs(t)-Math.abs(amt))*100)/100;
+      verdict = Math.abs(diff)<(foreign?0.05:0.01)
+        ? ' · <b style="color:var(--pos)">same as the bank line</b>'+(foreign?' <span class="hint">('+esc(line)+')</span>':'')
+        : ' · '+(diff>0?'more':'less')+' than the bank line by '+esc(fmt(Math.abs(diff),bank.currency))+(foreign?' <span class="hint">('+esc(line)+')</span>':'');
+    }
+    $("#cpk-sum").innerHTML = ids.length ? ids.length+' picked · '+esc(fmt(t,bank.currency))+verdict : 'Nothing picked';
   }
   $("#cpk-q").oninput=draw;
   draw();
@@ -7870,6 +7934,7 @@ function openFxEdit(id){
         '<div class="field"><label>Held in</label><select id="fe-cur"><option>AED</option><option>USD</option><option>EUR</option></select></div>'+
         '<div class="field"><label>Direction</label><div class="seg" id="fe-sign" style="height:34px"><button data-s="-1">OUT</button><button data-s="1">IN</button></div></div>'+
         '<div class="field" style="flex:1 1 160px"><label>Amount</label><input id="fe-amt" inputmode="decimal" style="text-align:right;width:100%" value="'+esc(Math.abs(val)?String(Math.abs(val)):"")+'"></div>'+
+        '<div class="field" id="fe-usdwrap"><label>&nbsp;</label><label class="usd" title="The amount is in dollars — turn it into dirhams at '+esc(USD_RATE)+'"><input type="checkbox" id="fe-usd"> $</label></div>'+
       '</div>'+
       '<div class="hint" id="fe-note"></div>'+
     '</div>'+
@@ -7878,22 +7943,29 @@ function openFxEdit(id){
   $("#fe-cur").value=cur;
   function seg(){ $$("#fe-sign button").forEach(function(b){ b.classList.toggle("on", Number(b.dataset.s)===sg); }); note(); }
   $$("#fe-sign button").forEach(function(b){ b.onclick=function(){ sg=Number(b.dataset.s); seg(); }; });
+  function usdOn(){ return $("#fe-cur").value==="AED" && $("#fe-usd").checked; }
   function note(){
     var c=$("#fe-cur").value, n=parseAmount($("#fe-amt").value), msg="";
     if(isNaN(n)) n=0;
-    var newAed = c==="AED" ? sg*Math.abs(n) : 0, d=newAed-(Number(e.amount)||0);
+    $("#fe-usdwrap").style.display = c==="AED" ? "" : "none";
+    var newAed = c==="AED" ? sg*Math.abs(n)*(usdOn()?USD_RATE:1) : 0, d=newAed-(Number(e.amount)||0);
     if(c!=="AED") msg="Kept in the "+c+" bank balance — it does not count in the AED balance. Bank only.";
+    else if(usdOn()) msg="In dirhams: <b>"+esc(fmt(newAed,"AED",{plus:true}))+"</b> ($"+esc(Math.abs(n).toLocaleString("en-US",{maximumFractionDigits:2}))+" at "+esc(USD_RATE)+
+      ") — the dollars go in brackets after the details.";
     else msg="A normal dirham line.";
     if(Math.abs(d)>=0.005) msg+=' The AED balance of '+esc(a.name)+' changes by <b>'+esc(fmt(d,"AED",{plus:true}))+'</b>.';
     $("#fe-note").innerHTML=msg;
   }
-  $("#fe-cur").onchange=note; $("#fe-amt").oninput=note; seg();
+  /* from dollars to AED: the amount on screen is dollars, so $ starts ticked */
+  $("#fe-cur").onchange=function(){ if(this.value==="AED" && cur==="USD") $("#fe-usd").checked=true; note(); };
+  $("#fe-usd").onchange=note; $("#fe-amt").oninput=note; seg();
   $("#fe-save").onclick=function(){
     var c=$("#fe-cur").value, n=parseAmount($("#fe-amt").value);
     if(isNaN(n)) return toast("Enter an amount");
+    var asUsd=usdOn();
     var v=sg*Math.abs(n), map={};
     if(c!=="AED") map[c]=v;
-    var newAmt = c==="AED" ? v : 0;
+    var newAmt = c==="AED" ? (asUsd ? Math.round(v*USD_RATE*100)/100 : v) : 0;
     var newTag = withFx(e.tag, map, 0);
     var de=DB.entries[e.id];
     if(Math.abs(newAmt-(Number(e.amount)||0))>=0.005){
@@ -7905,7 +7977,12 @@ function openFxEdit(id){
       op({t:"update", id:e.id, field:"tag", val:newTag});
     }
     if(c!=="AED" && de && String(de.payBy).toUpperCase()!=="BANK"){ de.payBy="BANK"; op({t:"update", id:e.id, field:"payBy", val:"BANK"}); }
-    closeModal(); rebuild(); renderAll(); toast(c==="AED" ? "Now in AED" : "Now in "+c);
+    if(asUsd){
+      var nd=withUsdNote(UP(e.details||""), Math.abs(n));
+      if(nd!==UP(e.details||"")){ var od=e.details; if(de) de.details=nd; op({t:"update", id:e.id, field:"details", val:nd, old:od}); }
+    }
+    closeModal(); rebuild(); renderAll();
+    toast(c!=="AED" ? "Now in "+c : (asUsd ? "Now "+fmt(newAmt,"AED")+" ($"+Math.abs(n).toLocaleString("en-US",{maximumFractionDigits:2})+" at "+USD_RATE+")" : "Now in AED"));
   };
 }
 
