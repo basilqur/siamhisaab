@@ -4373,7 +4373,8 @@ function openMenu(){
     ["Version history","Every saved version, like Google Sheets","snap"],
     ["History","Every change, who and when","history"],
     ["Accounts","Rename, currency, opening balance","accounts"],
-    can("bank")?["Import a bank statement","A Wio CSV, straight into the SIAM sheet","bank"]:null,
+    can("bank")?["Import a bank statement","A Wio CSV, combined the way WIO BANK is kept","bank"]:null,
+    can("bank")?["Import FAB statements","The Excel file of each FAB account","fab"]:null,
     can("importExport")?["Import","Paste rows from Google Sheets","import"]:null,
     can("importExport")?["Export","CSV and snapshots","export"]:null,
     isAdmin()?["Admin settings","People, permissions, money, backups","admin"]:null,
@@ -4395,6 +4396,7 @@ function openMenu(){
       if(d==="history") openHistory(null);
       if(d==="accounts") openAccounts();
       if(d==="bank") return openBankImport();
+      if(d==="fab") return openFabImport();
       if(d==="import") openImport();
       if(d==="export") openExport();
       if(d==="admin") return openAdmin();
@@ -5152,20 +5154,21 @@ function openHistory(entryId){
 /* Two very different jobs wear the same word "import", so ask which. */
 function openImportChooser(){
   if(!can("importExport") && !can("bank")) return nope("Import is not switched on for you");
-  if(!can("importExport")) return openBankImport();
   if(!can("bank")) return openImport();
   openModal('<header><div><h3>Import</h3><p>Where is it coming from?</p></div>'+
       '<button class="tbtn" data-close>\u2715</button></header>'+
     '<div class="body"><div class="menulist">'+
       '<button data-imp="bank"><div><b>\ud83c\udfe6 A bank statement</b><br>'+
-        '<span>Wio, FAB, RAK \u2014 drop in the CSV or Excel file and it works out the columns</span></div></button>'+
-      '<button data-imp="sheet"><div><b>\ud83d\udcd1 Rows from Google Sheets</b><br>'+
-        '<span>Copy cells in Sheets and paste them in</span></div></button>'+
+        '<span>Wio, RAK \u2014 drop in the CSV or Excel file and it works out the columns</span></div></button>'+
+      '<button data-imp="fab"><div><b>\ud83c\udfe6 FAB statements</b><br>'+
+        '<span>The Excel file of each FAB account (AED, USD, EUR) \u2014 written the way WIO BANK is</span></div></button>'+
+      (can("importExport")?'<button data-imp="sheet"><div><b>\ud83d\udcd1 Rows from Google Sheets</b><br>'+
+        '<span>Copy cells in Sheets and paste them in</span></div></button>':'')+
     '</div></div>');
   $$("#modal [data-imp]").forEach(function(b){
     b.onclick=function(){
       var d=b.dataset.imp; closeModal();
-      setTimeout(function(){ d==="bank"? openBankImport() : openImport(); },100);
+      setTimeout(function(){ d==="bank"? openBankImport() : d==="fab" ? openFabImport() : openImport(); },100);
     };
   });
 }
@@ -5751,6 +5754,229 @@ function bookAt(a, to){
   return Math.round(b*100)/100;
 }
 
+/* ===================================================== FAB statements =======
+   FAB Business gives one Excel file per account (AED, USD, EUR), with a few
+   lines of account details on top, then Transaction Date, Value Date,
+   Amount, Narrative, Purpose of Payment, Bank Ref, Running Balance. The
+   Narrative is one long run-on line, so the name and what it was for are
+   picked out of it. Written the same way as WIO BANK:
+     - the 26.25 FAB charges on an instant payment shares that payment's Bank
+       Ref, and is added to it;
+     - dollars become dirhams at the fixed rate with the dollars in brackets
+       (or stay dollars, if you choose), euros stay euros (or become dirhams
+       at a rate you type);
+     - money between your own FAB accounts is left out.                     */
+function fabCol(head, re){ for(var i=0;i<head.length;i++) if(re.test(head[i])) return i; return -1; }
+function fabRead(grid){
+  var meta={}, head=-1;
+  for(var r=0;r<Math.min(grid.length,20);r++){
+    var row=grid[r]||[];
+    row.forEach(function(c){
+      var m=String(c||"").match(/^\s*(Account Number|Account Currency|Account Name|Company Name|From Date|To Date|Account Type)\s*:\s*(.*)$/i);
+      if(m) meta[m[1].toLowerCase()]=m[2].trim();
+    });
+    var low=row.map(function(c){ return String(c||"").trim().toLowerCase(); });
+    if(low.indexOf("narrative")>-1 && low.some(function(x){ return /^running balance/.test(x); })){ head=r; break; }
+  }
+  if(head<0) return null;
+  var h=grid[head].map(function(c){ return String(c||"").trim().toLowerCase(); });
+  var c={date:fabCol(h,/^transaction date/), vdate:fabCol(h,/^value date/), amount:fabCol(h,/^amount/),
+         narr:fabCol(h,/^narrative/), pop:fabCol(h,/^purpose/), ref:fabCol(h,/^bank ref/), bal:fabCol(h,/^running balance/)};
+  if(c.date<0) c.date=c.vdate;
+  if(c.date<0 || c.amount<0 || c.narr<0) return null;
+  var acct=String(meta["account number"]||"").replace(/\D/g,"");
+  var cur=String(meta["account currency"]||"").trim().toUpperCase();
+  if(!cur){ var mc=String(grid[head][c.amount]||"").match(/\(([A-Z]{3})\)/); cur=mc?mc[1]:"AED"; }
+  var rows=[];
+  grid.slice(head+1).forEach(function(r){
+    var d=parseDate(r[c.date], true), amt=parseAmount(r[c.amount]);
+    if(!d && isNaN(amt)) return;
+    var pop=c.pop>-1 ? String(r[c.pop]||"").trim() : "";
+    if(/^-+$/.test(pop)) pop="";
+    rows.push({date:d, amount:amt, narr:String(r[c.narr]||"").replace(/\s+/g," ").trim(), pop:pop,
+               ref:c.ref>-1?String(r[c.ref]||"").trim():"", bal:c.bal>-1?parseAmount(r[c.bal]):NaN,
+               acct:acct||"FAB", cur:cur, ok:!!d && !isNaN(amt) && amt!==0});
+  });
+  return {acct:acct||"FAB", cur:cur, name:meta["account name"]||"", type:meta["account type"]||"",
+          from:parseDate(meta["from date"]||"",true), to:parseDate(meta["to date"]||"",true), rows:rows};
+}
+/* "PaymentFor 3 UnitsToyota" -> "Payment For 3 Units Toyota": the bank cuts
+   lines at 35 characters and glues the pieces back with no space */
+function fabUnglue(s){
+  return String(s||"").replace(/([a-z])(?=[A-Z])/g,"$1 ").replace(/([a-z]{2})(?=\d)/g,"$1 ").replace(/(\d)(?=[A-Z][a-z])/g,"$1 ");
+}
+function fabTidy(s){
+  s=String(s||"");
+  s=s.replace(/\s*\/?BENEFRES\/.*$/i,"")              /* bank routing codes at the end */
+     .replace(/(^|[\s\/])(ROC|URI|REF|PURP|INV|BNF|RFB|ACC)\/+/gi,"$1 ")
+     .replace(/(^|[\s\/])(ROC|URI|REF|PURP|INV|BNF|RFB|ACC)\/+/gi,"$1 ")
+     .replace(/\b(CONT|INV)\.?\s?NO\.?\s*:\s*\S+(\s\d\S*)?/gi," ")
+     .replace(/\bEPHCOP\w+/gi,"").replace(/\/{2,}/g," ").replace(/^\s*\/+/,"");
+  s=fabUnglue(s).replace(/\s+/g," ").replace(/^[\s,.;:\-\/]+|[\s,;:\-\/]+$/g,"").trim();
+  return s;
+}
+/* A company name ends at its legal ending — even when the address is glued
+   straight onto it ("...FZCO101 A2 IFZA", "...SARLROUTE NDB")            */
+function fabName(raw){
+  var s=String(raw||"").replace(/\s+/g," ").trim();
+  var m=s.match(/^1\/(.*?)(?:\d\/|$)/);
+  if(m) s=m[1];
+  s=s.split("+")[0];
+  var keep=s;
+  var cut=s.match(/^(.+?\s(?:L\.?L\.?C\.?(?:[\s-]?FZ)?|FZ-?LLC|FZCO|FZE|LIMITED|LTD\.?|SARL|SAS|GMBH|PLC|LLP|(?:CO\.?,?\s?)?LTD))/i);
+  if(cut) s=cut[1];
+  else {
+    var cut2=s.match(/^(.+?\s(?:SA|INC|CORP|CO)\.?)(?=\s|,|$)/i);
+    if(cut2) s=cut2[1];
+    else {
+      s=s.split(",")[0];
+      var w=s.split(" "), out=[];
+      for(var i=0;i<w.length && out.length<5;i++){ if(/\d/.test(w[i]) && out.length) break; out.push(w[i]); }
+      s=out.join(" ");
+    }
+  }
+  if(!s) s=keep;
+  return UP(s.replace(/[\s,;:\-]+$/,"").trim()).replace(/LLC\s?FZ$/,"LLC-FZ");
+}
+function fabField(t, label){
+  var re=new RegExp("\\b"+label+"\\s*:\\s*(.*?)(?:,\\s*(?:Sender|Value Date|Trf Ccy|Trf Amt|Pay Dtls|Ord Inst|POP|IPP Ref|Remitter Info|BeneIBAN|FAB Ref)\\s*:|$)","i");
+  var m=t.match(re); return m ? m[1].trim() : "";
+}
+/* who, what for, and a key that stays the same for the same person next month */
+function fabParse(r){
+  var t=String(r.narr||""), m, o={name:"", purpose:"", key:"", own:false, via:"", sent:"", iban:"", cash:false};
+  if(/^Instant Payment/i.test(t)){
+    o.iban=fabField(t,"BeneIBAN"); o.key="iban:"+o.iban.replace(/\s/g,"");
+    o.purpose=fabTidy(fabField(t,"Pay Dtls"));
+  } else if(/Remitter Info\s*:/i.test(t)){
+    var raw=fabField(t,"Remitter Info");
+    o.name=fabName(raw); o.key="rem:"+UP(raw).replace(/[^A-Z0-9]/g,"").slice(0,24);
+    o.purpose=fabTidy(fabField(t,"Pay Dtls"));
+    if(/WIOB|Wio Bank/i.test(fabField(t,"Sender")+" "+fabField(t,"Ord Inst"))) o.via="WIO";
+    var ccy=UP(fabField(t,"Trf Ccy")), amt=parseAmount(fabField(t,"Trf Amt"));
+    if(ccy && ccy!==r.cur && !isNaN(amt)) o.sent=ccy+" "+Math.abs(amt).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+  } else if((m=t.match(/Remittance Information\s*:\s*(.*?)\s*-\s*Beneficiary Details are\s*:\s*(.*)$/i))){
+    o.purpose=fabTidy(m[1]);
+    var f=m[2].split(",").map(function(x){ return x.trim(); });
+    var nm=f[1]||f[2]||"";
+    if(f[2] && /^(LTD|LIMITED|INC|LLC|CO|CORP)\.?$/i.test(f[2])) nm+=", "+f[2];
+    o.name=UP(nm); o.key="ben:"+(f[0]||nm).replace(/\s/g,"");
+    if(/\bWIO\b/i.test(m[2])) o.via="WIO";
+  } else if((m=t.match(/Transfer To\s+(\d{6,})\s+(.+)$/i))){
+    o.name=UP(m[2].trim()); o.key="acc:"+m[1];
+    o.purpose=fabTidy(t.replace(/^.*?-\s*\d{3}\s*-\s*/,"").replace(/\s*Transfer To\s+\d{6,}.*$/i,""));
+  } else if(/CASH DEPOSIT/i.test(t)){
+    o.cash=true; o.name="CASH DEPOSIT";
+    o.purpose=UP(t.replace(/^\s*[A-Z0-9]{2,6}\s+\d{2,6}\s+/i,"").replace(/\bATM\b|\bCDM\b|CASH DEPOSIT/gi," ").replace(/\s+/g," ").trim());
+  } else {
+    o.purpose=fabTidy(t.replace(/\(Ref:[^)]*\)/gi,"").replace(/^.*?-\s*\d{3}\s*-\s*/,""));
+  }
+  if(/OWN ACCOUNT|BETWEEN (LOCAL )?COMPANY ACCOUNT|SAME COMPANY|BETWEEN COMPANY/i.test(o.purpose+" "+t) ||
+     /own account/i.test(r.pop) || /^SIAM\s*B\s*K\s*K\b/i.test(o.name)){
+    o.own=true; o.name="SIAM "+(o.via==="WIO"?"WIO ":"")+"ACCOUNT";
+  }
+  return o;
+}
+function fabDetails(p, amount, withPurpose, names){
+  var nm=(names && names[p.key]) || p.name, dir=amount<0?"TO":"FROM";
+  if(p.cash) return UP("CASH DEPOSIT"+(withPurpose && p.purpose ? " — "+p.purpose : ""));
+  if(nm) return UP(dir+" "+nm+(withPurpose && p.purpose && !p.own ? " — "+p.purpose : ""));
+  return UP(p.purpose || (dir+" IBAN …"+String(p.iban).slice(-7)));
+}
+function fabDayBefore(d){ var t=new Date((wioDay(d)-1)*864e5); return iso(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()); }
+function fabPlan(files, opts){
+  opts=opts||{}; var rate=opts.rate||3.67, usdKeep=opts.usd==="keep", eurRate=Number(opts.eurRate)||0;
+  var rows=[]; files.forEach(function(f){ f.rows.forEach(function(r){ r.n=rows.length; rows.push(r); }); });
+  var ok=rows.filter(function(r){ return r.ok; });
+  var gone={}, skip=[], lines=[], feesOf={};
+  function aedOf(cur, v){
+    if(!cur || cur==="AED") return Math.round(v*100)/100;
+    if(cur==="USD") return usdKeep ? null : Math.round(v*rate*100)/100;
+    if(cur==="EUR") return eurRate ? Math.round(v*eurRate*100)/100 : null;
+    return null;
+  }
+  /* 1. FAB's charge on a payment has the payment's Bank Ref */
+  var g={};
+  ok.forEach(function(r){ if(r.ref) (g[r.acct+"|"+r.ref+"|"+r.date]=g[r.acct+"|"+r.ref+"|"+r.date]||[]).push(r); });
+  Object.keys(g).forEach(function(k){
+    var rs=g[k]; if(rs.length<2) return;
+    var main=rs.reduce(function(m,r){ return Math.abs(r.amount)>Math.abs(m.amount)?r:m; });
+    rs.forEach(function(r){
+      if(r===main || (r.amount<0)!==(main.amount<0) || Math.abs(r.amount)>500 || Math.abs(r.amount)>=Math.abs(main.amount)) return;
+      gone[r.n]="fee"; (feesOf[main.n]=feesOf[main.n]||[]).push(r);
+    });
+  });
+  /* 2. between your own FAB accounts */
+  function apart(a,b){ return Math.abs(wioDay(a)-wioDay(b)); }
+  ok.forEach(function(a){
+    if(gone[a.n]) return;
+    var best=null;
+    ok.forEach(function(b){
+      if(b===a || gone[b.n] || b.acct===a.acct || apart(a.date,b.date)>1 || (a.amount<0)===(b.amount<0)) return;
+      var mentions=(b.acct.length>5 && a.narr.indexOf(b.acct.slice(-6))>-1) || (a.acct.length>5 && b.narr.indexOf(a.acct.slice(-6))>-1);
+      if(b.cur===a.cur){ if(wioC(a.amount)!==-wioC(b.amount)) return; }
+      else if(!mentions) return;
+      var d=apart(a.date,b.date);
+      if(!best || d<best.d) best={r:b,d:d};
+    });
+    if(!best) return;
+    var b=best.r; gone[a.n]=gone[b.n]=1;
+    var grp={date:a.date<b.date?a.date:b.date, rows:[a,b], why:a.cur===b.cur?"own":"fx"};
+    if(a.cur!==b.cur){
+      var va=aedOf(a.cur,a.amount), vb=aedOf(b.cur,b.amount);
+      if(va!=null && vb!=null){
+        grp.diff=Math.round((va+vb)*100)/100;
+        if(Math.abs(grp.diff)>=1) lines.push({date:grp.date, details:"CURRENCY EXCHANGE DIFFERENCE", amount:grp.diff, main:grp.diff,
+          fees:[], rows:[a,b], cur:"AED", native:grp.diff, n:a.n, kind:"fxdiff", parse:{key:""}, fx:null});
+      } else grp.unknown=true;
+    }
+    skip.push(grp);
+  });
+  /* 3. everything else */
+  ok.forEach(function(r){
+    if(gone[r.n]) return;
+    var fees=feesOf[r.n]||[], tot=r.amount;
+    fees.forEach(function(f){ tot+=f.amount; });
+    tot=Math.round(tot*100)/100;
+    var p=fabParse(r), aed=aedOf(r.cur, tot);
+    var det=fabDetails(p, tot, opts.purpose!==false, opts.names);
+    if(r.cur==="USD" && aed!=null) det=withUsdNote(det, tot);
+    if(r.cur==="EUR" && aed!=null) det+=" (EURO "+Math.abs(tot).toLocaleString("en-US",{maximumFractionDigits:2})+" @ "+eurRate+")";
+    var fx=null; if(aed==null){ fx={}; fx[r.cur]=tot; }
+    lines.push({date:r.date, details:det, amount:aed==null?0:aed, main:aedOf(r.cur,r.amount),
+                fees:fees, rows:[r].concat(fees), cur:r.cur, native:tot, n:r.n, parse:p, fx:fx, acct:r.acct});
+  });
+  lines.sort(function(a,b){ return a.date<b.date?-1:(a.date>b.date?1:a.n-b.n); });
+  return {lines:lines, skip:skip, rows:rows};
+}
+/* euros or dollars kept as they are: the same amount in the same currency within 10 days */
+function fabMatchFx(lines, entries, days){
+  days=days||10; var used={};
+  var P=[];
+  lines.forEach(function(l){
+    if(!l.fx || l.dupe) return;
+    var c=Object.keys(l.fx)[0], want=wioC(l.fx[c]);
+    entries.forEach(function(e){
+      if(isHidden(e) || !dayKey(e)) return;
+      var f=fxOf(e); if(wioC(f[c]||0)!==want) return;
+      var d=Math.abs(wioDay(l.date)-wioDay(dayKey(e))); if(d>days) return;
+      P.push({l:l,e:e,d:d});
+    });
+  });
+  P.sort(function(a,b){ return a.d-b.d; });
+  P.forEach(function(p){ if(p.l.dupe || used[p.e.id]) return; used[p.e.id]=1; p.l.dupe=p.e; });
+}
+/* the book's money on a day, in each currency */
+function bookFxAt(a, to){
+  var o={USD:0,EUR:0};
+  a.entries.forEach(function(e){
+    if(isHidden(e)) return;
+    var d=dayKey(e); if(to && d && d>to) return;
+    var f=fxOf(e); FX_CURS.forEach(function(c){ if(f[c]) o[c]=Math.round((o[c]+f[c])*100)/100; });
+  });
+  return o;
+}
+
 /* ------------------------------------------------------------- the window - */
 function openBankImport(){
   if(!can("bank")) return nope("Bank statement import is not switched on for you");
@@ -5855,7 +6081,7 @@ function openBankImport(){
   drop.ondragleave=function(){ drop.style.borderColor="var(--line)"; };
   drop.ondrop=function(e){
     e.preventDefault(); drop.style.borderColor="var(--line)";
-    if(e.dataTransfer.files && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+    if(e.dataTransfer.files && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0], [].slice.call(e.dataTransfer.files));
   };
   file.onchange=function(){ if(file.files[0]) loadFile(file.files[0]); };
   $("#bi-paste-toggle").onclick=function(){
@@ -5902,12 +6128,18 @@ function openBankImport(){
     f.onchange=function(){ if(f.files[0]) loadFile(f.files[0]); };
     d.onclick=function(){ f.click(); };
   }
-  function loadFile(f){
+  /* a FAB file goes to the FAB window, which knows how FAB writes things */
+  function toFab(grid, f, all){
+    if(!fabRead(grid)) return false;
+    closeModal(); setTimeout(function(){ openFabImport(all||[f]); },60);
+    return true;
+  }
+  function loadFile(f, all){
     st.name=f.name;
     setStatus("Reading "+esc(f.name)+"…");
     if(/\.csv$|\.txt$/i.test(f.name) || f.type==="text/csv"){
       var fr=new FileReader();
-      fr.onload=function(){ st.sheets=[]; st.grid=parseDelimited(String(fr.result)); afterGrid(); };
+      fr.onload=function(){ var g=parseDelimited(String(fr.result)); if(toFab(g,f,all)) return; st.sheets=[]; st.grid=g; afterGrid(); };
       fr.onerror=function(){ setStatus("Could not read that file."); };
       fr.readAsText(f);
       return;
@@ -5917,6 +6149,7 @@ function openBankImport(){
       zipEntries(fr2.result).then(function(map){
         var sheets=xlsxSheets(map).filter(function(s){ return s.rows.length; });
         if(!sheets.length) throw new Error("No rows found in that workbook.");
+        if(toFab(sheets[0].rows,f,all)) return;
         st.sheets=sheets; st.grid=sheets[0].rows;
         afterGrid();
       }).catch(function(err){ setStatus(esc(err.message||"Could not open that file.")); });
@@ -6352,6 +6585,418 @@ function openBankImport(){
     toast("Added "+added+" entr"+(added===1?"y":"ies")+" to "+target.name+
       (keepTop?", kept together with 2 blank rows under them":""));
   }
+}
+
+/* --------------------------------------------- the FAB import window ------ */
+function readStatementFile(f){
+  return new Promise(function(res, rej){
+    var fr=new FileReader();
+    if(/\.csv$|\.txt$/i.test(f.name) || f.type==="text/csv"){
+      fr.onload=function(){ res(parseDelimited(String(fr.result))); };
+      fr.onerror=function(){ rej(new Error("Could not read "+f.name)); };
+      fr.readAsText(f); return;
+    }
+    fr.onload=function(){
+      zipEntries(fr.result).then(function(map){
+        var sheets=xlsxSheets(map).filter(function(s){ return s.rows.length; });
+        if(!sheets.length) throw new Error("No rows found in "+f.name);
+        res(sheets[0].rows);
+      }).catch(rej);
+    };
+    fr.onerror=function(){ rej(new Error("Could not read "+f.name)); };
+    fr.readAsArrayBuffer(f);
+  });
+}
+function fabTarget(){
+  var list=visibleAccounts();
+  return list.filter(function(a){ return /\bfab\b/i.test(a.name); })[0] || bankTarget();
+}
+function openFabImport(firstFiles){
+  if(!can("bank")) return nope("Bank statement import is not switched on for you");
+  var target=fabTarget();
+  if(!target) return nope("There is no account you can import into");
+  var NAMES=lsGet("fabnames",{})||{};
+  var st={files:[], from:"", to:"", lines:[], left:[], usd:"aed", eurRate:0, purpose:true};
+
+  openModal('<header><div><h3>Import FAB statements</h3>'+
+      '<p>One Excel file per FAB account — drop them all in together</p></div>'+
+      '<button class="tbtn" data-close>✕</button></header>'+
+    '<div class="body">'+
+      '<style>'+
+        '.bchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}'+
+        '.bchip{height:32px;padding:0 11px;border-radius:999px;border:1px solid var(--line);'+
+          'font-size:12px;font-weight:600;color:var(--ink-3);background:var(--panel);white-space:nowrap}'+
+        '.bchip.on{background:var(--accent-soft);color:var(--accent);border-color:transparent}'+
+        '.bchip .x{margin-left:7px;opacity:.6}'+
+        '.bgroup{margin-top:12px}'+
+        '.bgroup > b{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}'+
+        '#fi-prev table{width:100%;border-collapse:collapse;font-size:12.5px}'+
+        '#fi-prev th{text-align:left;padding:7px 9px;font-size:10.5px;letter-spacing:.05em;'+
+          'text-transform:uppercase;color:var(--ink-3);border-bottom:1px solid var(--line);'+
+          'position:sticky;top:0;background:var(--panel);z-index:1}'+
+        '#fi-prev td{padding:7px 9px;border-bottom:1px solid var(--line-2);vertical-align:top}'+
+        '#fi-prev td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}'+
+        '#fi-prev .det{width:100%;border:1px solid transparent;background:transparent;border-radius:6px;'+
+          'padding:3px 5px;margin:-3px -5px 0;font:inherit;color:inherit;text-transform:uppercase;'+
+          'resize:none;overflow:hidden;display:block;line-height:1.4;field-sizing:content;min-height:0}'+
+        '#fi-prev .det:hover{border-color:var(--line)}'+
+        '#fi-prev .det:focus{border-color:var(--accent);background:var(--panel);outline:none}'+
+        '#fi-prev .det.edited{color:var(--accent)}'+
+        '.fi-chk{height:auto;min-height:34px;padding-top:6px;padding-bottom:6px;white-space:normal;max-width:100%}'+
+      '</style>'+
+      '<div id="fi-drop" style="border:1.5px dashed var(--line);border-radius:12px;padding:20px 16px;text-align:center;cursor:pointer">'+
+        '<div style="font-size:26px;line-height:1">🏦</div>'+
+        '<div style="font-weight:700;margin-top:6px">Open the files, or drop them here</div>'+
+        '<div class="hint" style="margin-top:4px">In FAB Business: Accounts → View details → pick the dates → ⤓. '+
+          'Do it for the AED, USD and EUR accounts. Read on this device, never uploaded.</div>'+
+        '<input type="file" id="fi-file" multiple accept=".xlsx,.xls,.csv" style="display:none">'+
+      '</div>'+
+      '<div id="fi-setup" style="display:none">'+
+        '<div class="bchips" id="fi-files" style="margin-top:12px"></div>'+
+        '<p class="hint" id="fi-summary" style="margin-top:10px"></p>'+
+        '<div class="bgroup"><b>Which dates</b>'+
+          '<div class="bchips" id="fi-months"></div>'+
+          '<div class="fields" style="margin-top:8px">'+
+            '<div class="field"><label>From</label><input id="fi-from" type="date"></div>'+
+            '<div class="field"><label>To</label><input id="fi-to" type="date"></div>'+
+          '</div></div>'+
+        '<div class="fields" style="margin-top:14px">'+
+          '<div class="field"><label>Goes into</label><select id="fi-acct">'+
+            visibleAccounts().map(function(a){
+              return '<option value="'+esc(a.id)+'"'+(a.id===target.id?" selected":"")+'>'+esc(a.name)+'</option>'; }).join("")+
+          '</select></div>'+
+          '<div class="field"><label>Dollars</label><select id="fi-usd">'+
+            '<option value="aed">Into dirhams at '+esc(USD_RATE)+', like WIO BANK</option>'+
+            '<option value="keep">Keep as dollars</option></select></div>'+
+          '<div class="field"><label>Euros</label><div style="display:flex;gap:6px">'+
+            '<select id="fi-eur" style="flex:1"><option value="keep">Keep as euros</option>'+
+            '<option value="aed">Into dirhams at…</option></select>'+
+            '<input id="fi-eurrate" type="text" inputmode="decimal" placeholder="rate" style="width:80px;display:none"></div></div>'+
+        '</div>'+
+        '<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;align-items:flex-start">'+
+          '<label class="chk fi-chk" id="fi-openwrap"><input type="checkbox" id="fi-open"> <span id="fi-opentxt"></span></label>'+
+          '<label class="chk fi-chk"><input type="checkbox" id="fi-purpose" checked> Add what each payment was for, after the name</label>'+
+          '<label class="chk fi-chk"><input type="checkbox" id="fi-keeptop"> Keep together at top + 2 blank rows</label>'+
+          '<label class="chk fi-chk"><input type="checkbox" id="fi-showall"> Also show the lines I already have</label>'+
+        '</div>'+
+        '<p class="hint" id="fi-recon" style="margin-top:12px"></p>'+
+        '<p class="hint" style="margin:6px 0 0">Tap a line\'s details to change them. A name you fix is remembered, so next month it comes out right.</p>'+
+        '<div id="fi-prev" style="max-height:340px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:10px"></div>'+
+        '<div id="fi-left"></div>'+
+      '</div>'+
+    '</div>'+
+    '<footer><span class="hint" id="fi-status" style="margin-right:auto"></span>'+
+      '<button class="tbtn ghost" data-close>Cancel</button>'+
+      '<button class="tbtn primary" id="fi-go" disabled>Add</button></footer>');
+
+  var drop=$("#fi-drop");
+  drop.onclick=function(){ $("#fi-file").click(); };
+  drop.ondragover=function(e){ e.preventDefault(); drop.style.borderColor="var(--accent)"; };
+  drop.ondragleave=function(){ drop.style.borderColor="var(--line)"; };
+  drop.ondrop=function(e){
+    e.preventDefault(); drop.style.borderColor="var(--line)";
+    if(e.dataTransfer.files && e.dataTransfer.files.length) addFiles([].slice.call(e.dataTransfer.files));
+  };
+  $("#fi-file").onchange=function(){ if(this.files.length) addFiles([].slice.call(this.files)); this.value=""; };
+  $("#fi-acct").onchange=function(){
+    var n=S.accounts.filter(function(a){ return a.id===$("#fi-acct").value; })[0];
+    if(n){ target=n; refresh(true); }
+  };
+  $("#fi-usd").onchange=function(){ st.usd=this.value; refresh(true); };
+  $("#fi-eur").onchange=function(){
+    $("#fi-eurrate").style.display = this.value==="aed" ? "" : "none";
+    if(this.value==="aed") $("#fi-eurrate").focus();
+    st.eurRate = this.value==="aed" ? (parseAmount($("#fi-eurrate").value)||0) : 0;
+    refresh(true);
+  };
+  $("#fi-eurrate").oninput=function(){
+    var r=parseAmount(this.value); st.eurRate = (r>0 && r<100) ? r : 0; refresh(true);
+  };
+  $("#fi-purpose").onchange=function(){ st.purpose=this.checked; refresh(true); };
+  $("#fi-showall").onchange=function(){ draw(); };
+  $("#fi-open").onchange=function(){ count(); };
+  $("#fi-from").onchange=function(){ st.from=this.value; refresh(true); };
+  $("#fi-to").onchange=function(){ st.to=this.value; refresh(true); };
+  $("#fi-go").onclick=doImport;
+
+  function setStatus(m){ var el=$("#fi-status"); if(el) el.innerHTML=m; }
+  function money2(v){ return Math.abs(Number(v)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  function M(v,c){ return esc(fmt(v, c||target.currency)); }
+
+  function addFiles(list){
+    setStatus("Reading "+list.length+" file"+(list.length===1?"":"s")+"…");
+    Promise.all(list.map(function(f){
+      return readStatementFile(f).then(function(grid){ var r=fabRead(grid); if(r) r.file=f.name; return r||{bad:f.name}; },
+                                       function(err){ return {bad:f.name, err:err.message}; });
+    })).then(function(got){
+      var bad=got.filter(function(g){ return g.bad; });
+      got.filter(function(g){ return !g.bad; }).forEach(function(g){
+        var have=st.files.filter(function(x){ return x.acct===g.acct; })[0];
+        if(!have){ st.files.push(g); return; }
+        /* the same account again (another month): one list, nothing twice */
+        var seen={}; have.rows.forEach(function(r){ seen[[r.date,r.ref,r.amount,r.bal].join("|")]=1; });
+        g.rows.forEach(function(r){ var k=[r.date,r.ref,r.amount,r.bal].join("|"); if(!seen[k]){ seen[k]=1; have.rows.push(r); } });
+        have.rows.sort(function(a,b){ return a.date<b.date?-1:(a.date>b.date?1:0); });
+        if(g.from && (!have.from || g.from<have.from)) have.from=g.from;
+        if(g.to && g.to>have.to) have.to=g.to;
+      });
+      st.files.sort(function(a,b){ var o={AED:0,USD:1,EUR:2}; return (o[a.cur]==null?9:o[a.cur])-(o[b.cur]==null?9:o[b.cur]); });
+      if(!st.files.length){ setStatus("That does not look like a FAB statement — it needs the Narrative and Running Balance columns."); return; }
+      drop.style.padding="10px 14px";
+      drop.innerHTML='<div style="display:flex;align-items:center;gap:10px"><span style="font-size:18px">🏦</span>'+
+        '<b style="flex:1">Add another account\'s file</b><span class="hint">open</span></div>'+
+        '<input type="file" id="fi-file" multiple accept=".xlsx,.xls,.csv" style="display:none">';
+      $("#fi-file").onchange=function(){ if(this.files.length) addFiles([].slice.call(this.files)); this.value=""; };
+      $("#fi-setup").style.display="";
+      resetDates();
+      refresh(true);
+      if(bad.length) toast("Not a FAB statement: "+bad.map(function(b){ return b.bad; }).join(", "));
+    });
+  }
+  function allRows(){ var r=[]; st.files.forEach(function(f){ r=r.concat(f.rows); }); return r; }
+  function resetDates(){
+    var ds=allRows().filter(function(r){ return r.ok; }).map(function(r){ return r.date; }).sort();
+    /* from the first of the first month with something in it — a file "from
+       31 Oct" is really November */
+    st.from = ds.length ? ds[0].slice(0,8)+"01" : "";
+    st.to = ds.length ? ds[ds.length-1] : "";
+    $("#fi-from").value=st.from; $("#fi-to").value=st.to;
+  }
+  function drawFiles(){
+    $("#fi-files").innerHTML=st.files.map(function(f,i){
+      var n=f.rows.filter(function(r){ return r.ok; }).length;
+      return '<span class="bchip on" style="display:inline-flex;align-items:center">…'+esc(f.acct.slice(-4))+' · '+esc(f.cur)+' · '+n+' lines'+
+        '<button class="x" data-rm="'+i+'" title="Take this file out">✕</button></span>';
+    }).join("");
+    $$("#fi-files [data-rm]").forEach(function(b){
+      b.onclick=function(){ st.files.splice(+b.dataset.rm,1); if(!st.files.length){ closeModal(); return openFabImport(); } refresh(true); };
+    });
+    var months={};
+    allRows().forEach(function(r){ if(r.ok) months[monthKey(r.date)]=1; });
+    var keys=Object.keys(months).sort();
+    $("#fi-months").innerHTML = keys.length<2 ? "" : keys.map(function(k,i){
+      return '<button class="bchip" data-from="'+esc(k)+'">From '+esc(monthName(k))+'</button>';
+    }).join("");
+    $$("#fi-months [data-from]").forEach(function(b){
+      b.onclick=function(){ st.from=b.dataset.from+"-01"; $("#fi-from").value=st.from; refresh(true); };
+    });
+  }
+  function inRange(x){ return (!st.from || x.date>=st.from) && (!st.to || x.date<=st.to); }
+  function refresh(resetTicks){
+    drawFiles();
+    var plan=fabPlan(st.files, {rate:USD_RATE, usd:st.usd, eurRate:st.eurRate, purpose:st.purpose, names:NAMES});
+    var old={}; (st.lines||[]).forEach(function(l){ old[l.n]=l; });
+    st.lines=plan.lines.filter(function(l){ return inRange(l) && (l.amount || l.fx); });
+    st.left=plan.skip.filter(inRange);
+    wioMatch(st.lines, target.entries, 10);
+    fabMatchFx(st.lines, target.entries, 10);
+    st.lines.forEach(function(l){
+      var o=old[l.n];
+      if(o && o.custom!=null) l.custom=o.custom;
+      l.pick = (!resetTicks && o) ? o.pick : (!l.dupe && !l.maybe);
+    });
+    /* the starting balance: what FAB held at the end of the day before "From" */
+    var before=st.from ? fabDayBefore(st.from) : "";
+    st.open=openingAt(before);
+    var empty=!target.entries.some(function(e){ return !isHidden(e) && (Number(e.amount) || isForeign(e)); });
+    var ob=$("#fi-open");
+    if(resetTicks && ob.dataset.touched!=="1") ob.checked = empty && st.open.known;
+    ob.onchange=function(){ ob.dataset.touched="1"; count(); };
+    $("#fi-openwrap").style.display = st.open.known ? "" : "none";
+    $("#fi-opentxt").innerHTML = 'Start '+esc(target.name)+' from what FAB held on '+esc(fmtDate(before))+': <b>'+
+      esc(openText(st.open))+'</b>'+(empty?"":' <span style="color:var(--warn)">— '+esc(target.name)+' already has entries; this replaces its opening</span>');
+    draw();
+  }
+  /* per account, the balance at the end of a day; a dirham figure (dollars at
+     the fixed rate unless kept) plus the currencies that stay as they are */
+  function openingAt(day){
+    var parts=wioBankAt(allRows(), day, USD_RATE).parts, o={aed:0, fx:{USD:0,EUR:0}, known:!!parts.length, parts:parts};
+    parts.forEach(function(p){
+      if(p.cur==="AED") o.aed+=p.bal;
+      else if(p.cur==="USD" && st.usd!=="keep") o.aed+=p.bal*USD_RATE;
+      else if(p.cur==="EUR" && st.eurRate) o.aed+=p.bal*st.eurRate;
+      else if(o.fx[p.cur]!=null) o.fx[p.cur]+=p.bal;
+      else o.known=false;
+    });
+    o.aed=Math.round(o.aed*100)/100;
+    return o;
+  }
+  function openText(o){
+    var t=[fmt(o.aed, target.currency)];
+    FX_CURS.forEach(function(c){ if(Math.abs(o.fx[c])>=0.005) t.push(fmt(o.fx[c],c)); });
+    return t.join(" + ");
+  }
+  function amtCell(l){
+    if(l.fx){ var c=Object.keys(l.fx)[0]; return '<td class="n" style="color:'+(l.fx[c]<0?"var(--neg)":"var(--pos)")+'">'+M(l.fx[c],c)+'</td>'; }
+    return '<td class="n" style="color:'+(l.amount<0?"var(--neg)":"var(--pos)")+'">'+M(l.amount)+'</td>';
+  }
+  function draw(){
+    var all=allRows(), ds=all.filter(function(r){ return r.date; }).map(function(r){ return r.date; }).sort();
+    $("#fi-summary").innerHTML = "<b>"+all.filter(function(r){ return r.ok; }).length+" lines</b> in "+st.files.length+" FAB account"+
+      (st.files.length===1?"":"s")+" ("+esc(st.files.map(function(f){ return f.cur; }).join(", "))+"), "+
+      esc(fmtDate(ds[0]))+" to "+esc(fmtDate(ds[ds.length-1]))+"."+
+      (st.files.length<3 && !st.files.some(function(f){ return f.cur!=="AED"; }) ? "" : "");
+    var showAll=$("#fi-showall").checked;
+    var show=st.lines.filter(function(l){ return showAll || !l.dupe || l.pick; }).slice().reverse();   /* newest first, like the sheet */
+    $("#fi-prev").innerHTML='<table><thead><tr><th style="width:32px"></th><th>Date</th>'+
+      '<th>Details of payment</th><th style="text-align:right">Total</th></tr></thead><tbody>'+
+      show.map(function(l){
+        var idx=st.lines.indexOf(l), notes=[], p=l.parse||{};
+        if(l.fees && l.fees.length) notes.push("includes the FAB charge "+esc(l.fees.map(function(f){ return f.cur+" "+money2(f.amount); }).join(" + ")));
+        if(l.cur==="USD" && !l.fx) notes.push("USD "+esc(money2(l.native))+" at "+esc(USD_RATE));
+        if(p.sent) notes.push("sent as "+esc(p.sent));
+        if(p.iban && !NAMES[p.key] && !p.name) notes.push("to IBAN …"+esc(p.iban.slice(-8)));
+        if(l.kind==="fxdiff") notes.push("an exchange that was not exactly at the rate");
+        if(l.dupe) notes.push("already there: "+esc(UP(l.dupe.details||""))+" · "+esc(fmtDate(dayKey(l.dupe))));
+        if(l.maybe) notes.push('<b style="color:var(--warn)">looks like</b> '+esc(UP(l.maybe.details||""))+" "+M(l.maybe.amount)+" · "+
+          esc(fmtDate(dayKey(l.maybe)))+" — tick it only if it is new");
+        notes.push('<span style="opacity:.7">…'+esc(String(l.acct||"").slice(-4))+" "+esc(l.cur)+"</span>");
+        var det=l.custom!=null?l.custom:l.details;
+        return '<tr'+(l.dupe?' style="opacity:.5"':"")+'><td>'+
+          '<input type="checkbox" data-fl="'+idx+'"'+(l.pick?" checked":"")+' style="width:19px;height:19px"></td>'+
+          '<td style="white-space:nowrap">'+esc(fmtDate(l.date))+'</td>'+
+          '<td><textarea rows="1" class="det'+(l.custom!=null?" edited":"")+'" data-fd="'+idx+'">'+esc(det)+'</textarea>'+
+            '<span class="hint" style="display:block;margin-top:3px">'+notes.join(" · ")+'</span></td>'+amtCell(l)+'</tr>';
+      }).join("")+'</tbody></table>'+
+      (show.length?"":'<p class="hint" style="padding:16px;text-align:center">'+
+        (st.lines.length ? "Everything in these dates is already in "+esc(target.name)+"." : "Nothing in these dates.")+'</p>');
+    $$("#fi-prev [data-fl]").forEach(function(c){ c.onchange=count; });
+    $$("#fi-prev [data-fd]").forEach(function(inp){
+      var fit=function(){ inp.style.height="auto"; inp.style.height=inp.scrollHeight+"px"; };
+      fit(); inp.oninput=fit;
+      inp.onkeydown=function(e){ if(e.key==="Enter"){ e.preventDefault(); inp.blur(); } };
+      inp.onchange=function(){
+        var l=st.lines[+inp.dataset.fd]; if(!l) return;
+        var v=UP(inp.value.trim());
+        l.custom = (v && v!==l.details) ? v : null;
+        inp.value=l.custom!=null?l.custom:l.details;
+        inp.classList.toggle("edited", l.custom!=null); fit();
+      };
+    });
+    var L=st.left||[], nRows=0; L.forEach(function(g){ nRows+=g.rows.length; });
+    var nFees=0; st.lines.forEach(function(l){ nFees+=(l.fees||[]).length; });
+    $("#fi-left").innerHTML = (!L.length && !nFees) ? "" :
+      '<details style="margin-top:10px"><summary style="cursor:pointer;font-size:12.5px;color:var(--ink-3)">'+
+        (L.length?'<b>'+nRows+' lines left out</b> — moved between your own FAB accounts':"")+
+        (nFees?(L.length?" · ":"")+nFees+" FAB charge"+(nFees===1?"":"s")+" added to "+(nFees===1?"its payment":"their payments"):"")+
+      '</summary>'+
+      (L.length?'<div style="border:1px solid var(--line);border-radius:10px;margin-top:8px;overflow:auto;max-height:200px">'+
+        '<table style="width:100%;border-collapse:collapse;font-size:12px">'+L.map(function(g){
+          return '<tr><td style="padding:6px 9px;white-space:nowrap;vertical-align:top;border-bottom:1px solid var(--line-2)">'+esc(fmtDate(g.date))+'</td>'+
+            '<td style="padding:6px 9px;border-bottom:1px solid var(--line-2)">'+g.rows.map(function(r){
+              return '…'+esc(r.acct.slice(-4))+' <b style="color:'+(r.amount<0?"var(--neg)":"var(--pos)")+'">'+esc(r.cur)+" "+(r.amount<0?"-":"+")+money2(r.amount)+'</b>';
+            }).join(" → ")+'<br><span class="hint">'+(g.why==="own"?"moved between your own FAB accounts":"exchanged between your own FAB accounts")+
+            (g.diff?" (difference "+M(g.diff)+(Math.abs(g.diff)>=1?", kept as a line":"")+")":"")+'</span></td></tr>';
+        }).join("")+'</table></div>':"")+'</details>';
+    count();
+  }
+  function count(){
+    $$("#fi-prev [data-fl]").forEach(function(c){ var l=st.lines[+c.dataset.fl]; if(l) l.pick=c.checked; });
+    var picked=st.lines.filter(function(l){ return l.pick; }), n=picked.length;
+    var useOpen=$("#fi-open").checked && st.open.known;
+    var go=$("#fi-go");
+    go.disabled=!n && !useOpen;
+    go.textContent = n ? "Add "+n+" entr"+(n===1?"y":"ies")+" to "+target.name : (useOpen?"Set the starting balance":"Add");
+
+    /* FAB's figure against the book's, on the "To" day, in each currency */
+    var to=st.to, bank=openingAt(to);
+    var book=bookAt(target,to), bfx=bookFxAt(target,to);
+    if(useOpen){
+      book=book-(Number(target.opening)||0)+st.open.aed;
+      FX_CURS.forEach(function(c){ bfx[c]+=st.open.fx[c]; });
+    }
+    picked.forEach(function(l){
+      if(to && l.date>to) return;
+      if(l.fx){ var c=Object.keys(l.fx)[0]; bfx[c]=(bfx[c]||0)+l.fx[c]; } else book+=l.amount;
+    });
+    book=Math.round(book*100)/100;
+    var parts=[['AED-figure', bank.aed, book, target.currency]];
+    FX_CURS.forEach(function(c){ if(Math.abs(bank.fx[c])>=0.005 || Math.abs(bfx[c])>=0.005) parts.push([c, bank.fx[c], Math.round(bfx[c]*100)/100, c]); });
+    var worst=0;
+    var rows=parts.map(function(p){
+      var d=Math.round((p[1]-p[2])*100)/100; worst=Math.max(worst,Math.abs(d));
+      return '<b>'+M(p[1],p[3])+'</b> at FAB, <b>'+M(p[2],p[3])+'</b> in '+esc(target.name)+
+        (Math.abs(d)<0.05 ? ' <b style="color:var(--pos)">✓</b>'
+         : Math.abs(d)<1 && p[3]===target.currency ? ' <b style="color:var(--pos)">✓</b> <span class="hint">('+M(Math.abs(d))+' of rounding)</span>'
+         : ' <b style="color:var(--warn)">'+esc(fmt(d,p[3],{plus:true}))+'</b>');
+    });
+    var usdNote = bank.parts.some(function(p){ return p.cur==="USD"; }) && st.usd!=="keep" ? " (dollars at "+esc(USD_RATE)+")" : "";
+    $("#fi-recon").innerHTML = !to ? "" :
+      "On "+esc(fmtDate(to))+usdNote+": "+rows.join(" · ")+
+      (worst<1 ? ' — <b style="color:var(--pos)">they match.</b>' :
+        (!useOpen && !(Number(target.opening)) && !target.entries.length ? ' <span class="hint">Tick the starting balance above and they will match.</span>' : ""));
+
+    var neu=st.lines.filter(function(l){ return !l.dupe && !l.maybe; }).length;
+    var dup=st.lines.filter(function(l){ return l.dupe; }).length;
+    var may=st.lines.filter(function(l){ return l.maybe; }).length;
+    var bits=['<b>'+neu+' new</b>'];
+    if(dup) bits.push(dup+" already here");
+    if(may) bits.push(may+" look like ones you have");
+    var nLeft=0; (st.left||[]).forEach(function(g){ nLeft+=g.rows.length; });
+    if(nLeft) bits.push(nLeft+" left out");
+    setStatus(bits.join(" · "));
+  }
+  /* names you typed: kept on this device for next time */
+  function learnNames(picked){
+    var changed=0;
+    picked.forEach(function(l){
+      if(l.custom==null || !l.parse || !l.parse.key || l.parse.own || l.parse.cash) return;
+      var m=l.custom.match(/^(TO|FROM)\s+(.+?)(?:\s+—\s+.*)?$/);
+      if(!m) return;
+      var nm=m[2].replace(/\s*\(\$[\d,.]+\)$/,"").replace(/\s*\(EURO [^)]*\)$/,"").trim();
+      if(nm && nm!==l.parse.name){ NAMES[l.parse.key]=nm; changed++; }
+    });
+    if(changed) lsSet("fabnames", NAMES);
+    return changed;
+  }
+  function doImport(){
+    var picked=st.lines.filter(function(l){ return l.pick && l.date && (l.amount || l.fx); });
+    var useOpen=$("#fi-open").checked && st.open.known;
+    if(!picked.length && !useOpen) return;
+    var learned=learnNames(picked);
+    picked.sort(function(a,b){ return a.date>b.date?-1:(a.date<b.date?1:b.n-a.n); });   /* newest first */
+    var rows=picked.map(function(l){
+      return {id:uid(), date:l.date, details:l.custom!=null?l.custom:l.details, payBy:"BANK",
+              amount:l.fx?0:l.amount, tag:l.fx?withFx("",l.fx,0):""};
+    });
+    var added=rows.length;
+    var keepTop=$("#fi-keeptop").checked;
+    if(keepTop && rows.length){
+      rows.push({id:uid(), date:"", details:"", payBy:"BANK", amount:0, tag:""});
+      rows.push({id:uid(), date:"", details:"", payBy:"BANK", amount:0, tag:""});
+    }
+    if(useOpen){
+      /* dollars or euros held on the day before: their own opening lines, at the bottom */
+      var before=fabDayBefore(st.from);
+      FX_CURS.forEach(function(c){
+        if(Math.abs(st.open.fx[c])<0.005) return;
+        var m={}; m[c]=st.open.fx[c];
+        rows.push({id:uid(), date:before, details:"OPENING "+c+" BALANCE (FAB)", payBy:"BANK", amount:0, tag:withFx("",m,0)});
+      });
+      var old=Number(target.opening)||0;
+      if(Math.abs(old-st.open.aed)>=0.005){
+        target.opening=st.open.aed; if(DB.accounts[target.id]) DB.accounts[target.id].opening=st.open.aed;
+        op({t:"account", op:"edit", id:target.id, field:"opening", val:st.open.aed, old:old});
+      }
+    }
+    if(rows.length){
+      var base=target.entries.reduce(function(m,x){ return Math.min(m,x.pos); },0);
+      rows.forEach(function(r,i){
+        DB.entries[r.id]=Object.assign({accountId:target.id, deleted:"", pos:base-rows.length+i,
+          createdBy:AUTH.user, createdAt:new Date().toISOString(),
+          updatedBy:AUTH.user, updatedAt:new Date().toISOString()}, r);
+      });
+      var chunks=[];
+      for(var i=0;i<rows.length;i+=120) chunks.push(rows.slice(i,i+120));
+      for(var c=chunks.length-1;c>=0;c--) op({t:"import", accountId:target.id, where:"top", rows:chunks[c], via:"bank"});
+    }
+    S.activeId=target.id;
+    closeModal(); rebuild(); renderAll();
+    toast((added?"Added "+added+" entr"+(added===1?"y":"ies")+" to "+target.name:"Set "+target.name+"'s starting balance")+
+      (useOpen && added?", starting from "+openText(st.open):"")+(learned?" · remembered "+learned+" name"+(learned===1?"":"s"):""));
+  }
+
+  if(firstFiles && firstFiles.length) addFiles(firstFiles);
 }
 
 function looksAmount(v){
