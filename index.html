@@ -225,8 +225,8 @@ tbody td{padding:7px 12px;border-bottom:1px solid var(--line-2);vertical-align:t
 tbody tr:hover td{background:var(--panel-2)}
 /* the same pink and green as the Google Sheet */
 :root{--in-row:#bed6ac;--out-row:#eacdcd;--in-row-h:#b2cd9d;--out-row-h:#e2bfbf;--in-ink:#0b5e31;--out-ink:#9b2318}
-[data-theme="dark"]{--in-row:color-mix(in srgb,#7fb55a 24%,var(--panel));--out-row:color-mix(in srgb,#d46a6a 24%,var(--panel));
-  --in-row-h:color-mix(in srgb,#7fb55a 30%,var(--panel));--out-row-h:color-mix(in srgb,#d46a6a 30%,var(--panel));--in-ink:var(--pos);--out-ink:var(--neg)}
+[data-theme="dark"]{--in-row:color-mix(in srgb,#5fd13a 27%,var(--panel));--out-row:color-mix(in srgb,#ff4f4f 30%,var(--panel));
+  --in-row-h:color-mix(in srgb,#5fd13a 34%,var(--panel));--out-row-h:color-mix(in srgb,#ff4f4f 37%,var(--panel));--in-ink:#8ef08a;--out-ink:#ffb3ad}
 tbody tr.in td{background:var(--in-row)} tbody tr.out td{background:var(--out-row)}
 tbody tr.in .c-amt, tbody tr.in .c-amt *{color:var(--in-ink)} tbody tr.out .c-amt, tbody tr.out .c-amt *{color:var(--out-ink)}
 tbody tr.in .c-bal, tbody tr.out .c-bal, tbody tr.in .c-no, tbody tr.out .c-no{color:var(--ink-2)}
@@ -540,6 +540,11 @@ body.cars-on #panel-reminders,body.cars-on #panel-tags{display:none}
 .cpy.ok:hover{background:color-mix(in srgb,var(--pos) 22%,transparent)}
 .cpy.na{color:var(--ink-3);border:1px dashed var(--line);cursor:pointer}
 .cpy.no{cursor:pointer;color:var(--warn,#b7791f);border:1px dashed color-mix(in srgb,var(--warn,#b7791f) 60%,transparent)}
+/* on the pink / green rows the chips need their own ground to be read */
+tr.in .cpy, tr.out .cpy{background:var(--panel);box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 10%,transparent)}
+tr.in .cpy.ok, tr.out .cpy.ok{color:var(--in-ink,var(--pos))}
+tr.in .cpy.ok:hover, tr.out .cpy.ok:hover{background:color-mix(in srgb,var(--pos) 14%,var(--panel))}
+tr.in .cpy.no, tr.out .cpy.no{border-color:var(--warn,#b7791f)}
 .cpyn{display:inline-block;margin-left:4px;font-size:10.5px;padding:0 6px;border-radius:999px;background:var(--warn,#b7791f);color:#fff}
 #footnote .lnk{cursor:pointer;color:var(--warn,#b7791f)}
 .cpk-row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-bottom:1px solid var(--line-2);font-size:12.5px;cursor:pointer;border-radius:6px}
