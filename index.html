@@ -223,11 +223,13 @@ thead th{position:sticky;top:0;z-index:3;background:var(--panel);border-bottom:1
   font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--ink-3);font-weight:700;text-align:left;padding:8px 12px;white-space:nowrap}
 tbody td{padding:7px 12px;border-bottom:1px solid var(--line-2);vertical-align:top;line-height:1.42}
 tbody tr:hover td{background:var(--panel-2)}
-:root{--in-row:color-mix(in srgb,var(--pos) 7%,var(--panel));--out-row:color-mix(in srgb,var(--neg) 6%,var(--panel));
-  --in-row-h:color-mix(in srgb,var(--pos) 12%,var(--panel));--out-row-h:color-mix(in srgb,var(--neg) 11%,var(--panel))}
-[data-theme="dark"]{--in-row:color-mix(in srgb,var(--pos) 9%,var(--panel));--out-row:color-mix(in srgb,var(--neg) 10%,var(--panel));
-  --in-row-h:color-mix(in srgb,var(--pos) 14%,var(--panel));--out-row-h:color-mix(in srgb,var(--neg) 15%,var(--panel))}
+/* the same pink and green as the Google Sheet */
+:root{--in-row:#bed6ac;--out-row:#eacdcd;--in-row-h:#b2cd9d;--out-row-h:#e2bfbf;--in-ink:#0b5e31;--out-ink:#9b2318}
+[data-theme="dark"]{--in-row:color-mix(in srgb,#7fb55a 24%,var(--panel));--out-row:color-mix(in srgb,#d46a6a 24%,var(--panel));
+  --in-row-h:color-mix(in srgb,#7fb55a 30%,var(--panel));--out-row-h:color-mix(in srgb,#d46a6a 30%,var(--panel));--in-ink:var(--pos);--out-ink:var(--neg)}
 tbody tr.in td{background:var(--in-row)} tbody tr.out td{background:var(--out-row)}
+tbody tr.in .c-amt, tbody tr.in .c-amt *{color:var(--in-ink)} tbody tr.out .c-amt, tbody tr.out .c-amt *{color:var(--out-ink)}
+tbody tr.in .c-bal, tbody tr.out .c-bal, tbody tr.in .c-no, tbody tr.out .c-no{color:var(--ink-2)}
 tbody tr.in:hover td{background:var(--in-row-h)} tbody tr.out:hover td{background:var(--out-row-h)}
 .c-sel{width:34px;padding-left:12px!important}
 .c-no{width:40px;text-align:right;color:var(--ink-3);font-size:12px;

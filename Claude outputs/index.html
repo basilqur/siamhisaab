@@ -223,6 +223,14 @@ thead th{position:sticky;top:0;z-index:3;background:var(--panel);border-bottom:1
   font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--ink-3);font-weight:700;text-align:left;padding:8px 12px;white-space:nowrap}
 tbody td{padding:7px 12px;border-bottom:1px solid var(--line-2);vertical-align:top;line-height:1.42}
 tbody tr:hover td{background:var(--panel-2)}
+/* the same pink and green as the Google Sheet */
+:root{--in-row:#bed6ac;--out-row:#eacdcd;--in-row-h:#b2cd9d;--out-row-h:#e2bfbf;--in-ink:#0b5e31;--out-ink:#9b2318}
+[data-theme="dark"]{--in-row:color-mix(in srgb,#7fb55a 24%,var(--panel));--out-row:color-mix(in srgb,#d46a6a 24%,var(--panel));
+  --in-row-h:color-mix(in srgb,#7fb55a 30%,var(--panel));--out-row-h:color-mix(in srgb,#d46a6a 30%,var(--panel));--in-ink:var(--pos);--out-ink:var(--neg)}
+tbody tr.in td{background:var(--in-row)} tbody tr.out td{background:var(--out-row)}
+tbody tr.in .c-amt, tbody tr.in .c-amt *{color:var(--in-ink)} tbody tr.out .c-amt, tbody tr.out .c-amt *{color:var(--out-ink)}
+tbody tr.in .c-bal, tbody tr.out .c-bal, tbody tr.in .c-no, tbody tr.out .c-no{color:var(--ink-2)}
+tbody tr.in:hover td{background:var(--in-row-h)} tbody tr.out:hover td{background:var(--out-row-h)}
 .c-sel{width:34px;padding-left:12px!important}
 .c-no{width:40px;text-align:right;color:var(--ink-3);font-size:12px;
   font-variant-numeric:tabular-nums;padding-right:4px!important;padding-left:2px!important}
@@ -720,6 +728,7 @@ body.allview-on .fab{display:none!important}
   tr.t-blue{background:var(--t-blue-s)} tr.t-red{background:var(--t-red-s)}
   tr.t-green{background:var(--t-green-s)} tr.t-amber{background:var(--t-amber-s)}
   tr.t-purple{background:var(--t-purple-s)} tr.t-teal{background:var(--t-teal-s)}
+  tr.in{background:var(--in-row)} tr.out{background:var(--out-row)}
   tr.picked{background:var(--accent-soft)!important;box-shadow:inset 3px 0 0 var(--accent)}
   .tablewrap tr.opening{display:flex!important;align-items:center;justify-content:space-between;gap:10px;
     background:var(--panel-2)!important;border-top:2px solid var(--line);padding:13px 12px}
@@ -2419,6 +2428,12 @@ function renderTable(){
     if(PICK[e.id]) cls.push("picked");
     if(FLASHTO[e.id] && FLASHTO[e.id]>Date.now()) cls.push("flash");
     if(isBlank) cls.push("blank");
+    /* light green for money in, light red for money out — unless a colour
+       tag or a reminder already colours the row (those keep their colour) */
+    if(!t && !rem && !anc && !isBlank){
+      var sgn = v ? v : (function(){ var f=fxOf(e), k=Object.keys(f); return k.length ? f[k[0]] : 0; })();
+      if(sgn<0) cls.push("out"); else if(sgn>0) cls.push("in");
+    }
     return '<tr data-id="'+e.id+'" title="'+esc(tip)+'" '+(t?'data-tag="'+col+'" ':'')+(cls.length?'class="'+cls.join(" ")+'"':'')+'>'+
       '<td class="c-sel"><input type="checkbox" data-pick="'+e.id+'" '+(PICK[e.id]?"checked":"")+'></td>'+
       '<td class="c-no num">'+(idx+1)+'</td>'+
@@ -2983,7 +2998,14 @@ function renderBulk(){
   $("#bulk-rem").onclick=function(){ toggleRem(Object.keys(PICK), true); };
   $("#bulk-hide").onclick=function(){ toggleHide(Object.keys(PICK), true); };
   $("#bulk-show").onclick=function(){ toggleHide(Object.keys(PICK), false); };
-  $$("#bulk-mode button").forEach(function(b){ b.classList.toggle("on", b.dataset.m===BULKMODE); });
+  /* the bank sheets are the source: their lines are copied out, never moved */
+  var bank=isMirror(acct());
+  if(bank) BULKMODE="copy";
+  $$("#bulk-mode button").forEach(function(b){
+    b.classList.toggle("on", b.dataset.m===BULKMODE);
+    if(b.dataset.m==="move") b.style.display = bank ? "none" : "";
+    if(b.dataset.m==="copy") b.title = bank ? acct().name+" is a bank sheet — its lines are copied to other accounts, never moved" : "";
+  });
   var mv=$("#bulk-move");
   mv.innerHTML='<option value="">'+(BULKMODE==="copy"?"Copy to…":"Move to…")+'</option>'+
     visibleAccounts().filter(function(a){return a.id!==S.activeId;})
@@ -3003,6 +3025,7 @@ function bulkTag(tag){
 }
 function bulkMove(toId){
   if(!canWrite()) return;
+  if(isMirror(acct())) return copyEntries(Object.keys(PICK), toId);   /* bank sheets copy, never move */
   if(!canTarget(toId)) return;
   var ids=Object.keys(PICK), target=S.accounts.filter(function(a){return a.id===toId;})[0];
   if(!target) return;
@@ -3526,6 +3549,7 @@ function splitOption(){
   return splitPair() ? '<option value="__SPLIT__">'+esc(SPLIT_ACCOUNTS.join(" + "))+' — split 50/50</option>' : '';
 }
 function splitEntries(ids, copy){
+  if(isMirror(acct())) copy=true;                                      /* bank sheets copy, never move */
   if(!canWrite()) return;
   var pair=splitPair();
   if(!pair) return toast("Both "+SPLIT_ACCOUNTS.join(" and ")+" accounts are needed for that");
@@ -4513,7 +4537,12 @@ function openCtx(x,y,id){
     '<button class="ci" data-act="hide">'+EYE+(isHidden(e)?" Count this entry again":" Leave out of the totals")+'</button>'+
     '<button class="ci" data-act="fx">💱 Currency (AED / USD / EUR)</button>'+
     (isMirror(acct())?'<button class="ci" data-act="cplink">🔗 Where was this copied?</button>':'')+
-    (others.length?'<div class="lab">Send to another account</div><div class="wrap">'+
+    (others.length && isMirror(acct())
+      ? '<div class="lab">Copy to another account</div><div class="wrap">'+
+        '<select id="ctx-move"><option value="">Copy it to…</option>'+
+        others.map(function(a){return '<option value="'+a.id+'">'+esc(a.name)+'</option>';}).join("")+splitOption()+'</select>'+
+        '<div class="hint" style="font-size:11px;margin:2px 2px 0">'+esc(acct().name)+' is a bank sheet — lines are copied from here, never moved.</div></div>'
+      : others.length?'<div class="lab">Send to another account</div><div class="wrap">'+
       '<div class="seg" id="ctx-mode" style="width:100%;height:32px;margin-bottom:5px">'+
         '<button data-m="move" class="on" style="flex:1">→ Move</button>'+
         '<button data-m="copy" style="flex:1">⧉ Copy</button></div>'+
@@ -4544,7 +4573,7 @@ function openCtx(x,y,id){
       op({t:"update", id:e.id, field:"tag", val:val}); closeCtx(); renderAll();
     };
   });
-  var mv=$("#ctx-move",c), ctxMode="move";
+  var mv=$("#ctx-move",c), ctxMode=isMirror(acct()) ? "copy" : "move";
   $$("#ctx-mode button",c).forEach(function(b){
     b.onclick=function(){
       ctxMode=b.dataset.m;
