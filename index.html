@@ -146,6 +146,9 @@ html[data-theme="dark"] .tab.cars{color:#b48cff}
 .card.hero{background:linear-gradient(135deg,var(--panel),var(--panel-2))}
 .card.hero .v{font-size:27px}
 .card.hero:has(.v.multi){container-type:inline-size}
+.hgrp summary{cursor:pointer;list-style-position:outside}
+.hgrp .hlines{margin:6px 0 2px;padding-left:10px;border-left:2px solid var(--line);font-size:12px;color:var(--ink-2);max-height:260px;overflow:auto}
+.hgrp .hlines div{padding:2px 0}
 .card.hero .v.multi{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 3.2cqi;font-size:clamp(19px,3.75cqi,26px)}
 .card.hero .v.multi .mc{white-space:nowrap}
 .card.hero .v.multi .mc.pos{color:var(--pos)} .card.hero .v.multi .mc.neg{color:var(--neg)}
@@ -220,6 +223,12 @@ thead th{position:sticky;top:0;z-index:3;background:var(--panel);border-bottom:1
   font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--ink-3);font-weight:700;text-align:left;padding:8px 12px;white-space:nowrap}
 tbody td{padding:7px 12px;border-bottom:1px solid var(--line-2);vertical-align:top;line-height:1.42}
 tbody tr:hover td{background:var(--panel-2)}
+:root{--in-row:color-mix(in srgb,var(--pos) 7%,var(--panel));--out-row:color-mix(in srgb,var(--neg) 6%,var(--panel));
+  --in-row-h:color-mix(in srgb,var(--pos) 12%,var(--panel));--out-row-h:color-mix(in srgb,var(--neg) 11%,var(--panel))}
+[data-theme="dark"]{--in-row:color-mix(in srgb,var(--pos) 9%,var(--panel));--out-row:color-mix(in srgb,var(--neg) 10%,var(--panel));
+  --in-row-h:color-mix(in srgb,var(--pos) 14%,var(--panel));--out-row-h:color-mix(in srgb,var(--neg) 15%,var(--panel))}
+tbody tr.in td{background:var(--in-row)} tbody tr.out td{background:var(--out-row)}
+tbody tr.in:hover td{background:var(--in-row-h)} tbody tr.out:hover td{background:var(--out-row-h)}
 .c-sel{width:34px;padding-left:12px!important}
 .c-no{width:40px;text-align:right;color:var(--ink-3);font-size:12px;
   font-variant-numeric:tabular-nums;padding-right:4px!important;padding-left:2px!important}
@@ -717,6 +726,7 @@ body.allview-on .fab{display:none!important}
   tr.t-blue{background:var(--t-blue-s)} tr.t-red{background:var(--t-red-s)}
   tr.t-green{background:var(--t-green-s)} tr.t-amber{background:var(--t-amber-s)}
   tr.t-purple{background:var(--t-purple-s)} tr.t-teal{background:var(--t-teal-s)}
+  tr.in{background:var(--in-row)} tr.out{background:var(--out-row)}
   tr.picked{background:var(--accent-soft)!important;box-shadow:inset 3px 0 0 var(--accent)}
   .tablewrap tr.opening{display:flex!important;align-items:center;justify-content:space-between;gap:10px;
     background:var(--panel-2)!important;border-top:2px solid var(--line);padding:13px 12px}
@@ -1603,9 +1613,16 @@ function mainCurrency(){
 }
 
 /* ------------------------------------------------------------- op queue -- */
+/* Everything one click does shares one batch id: "<batch>.<n>". The Sheet
+   keeps the id with every line of the change log, so the log can show 700
+   cleared tags as one change — with one Undo — instead of 700.          */
+var OPGROUP=null;
+/* mark what this click is (so far only "an undo"), before its first op */
+function opMark(prefix){ if(!OPGROUP){ OPGROUP={id:prefix+uid(), n:0}; setTimeout(function(){ OPGROUP=null; },0); } }
 function op(o){
   goHot();
-  o.opId = uid();
+  if(!OPGROUP){ OPGROUP={id:uid(), n:0}; setTimeout(function(){ OPGROUP=null; },0); }
+  o.opId = OPGROUP.id+"."+(++OPGROUP.n);
   Q.push(o); cacheAll();
   setNet(Q.length?"saving":"live");
   flush();
@@ -1616,7 +1633,7 @@ function flush(){
   if(DEMO || net.sending || net.pulling || !Q.length || !AUTH.token) return;
   if(net.backoffUntil && Date.now()<net.backoffUntil) return;
   net.sending=true; setNet("saving");
-  var batch=Q.slice(0,25);
+  var batch=Q.slice(0,50);
   api("push",{ops:batch, since:DB.since, rev:DB.rev}).then(function(res){
     net.sending=false;
     if(res && res.ok){
@@ -2409,6 +2426,12 @@ function renderTable(){
     if(PICK[e.id]) cls.push("picked");
     if(FLASHTO[e.id] && FLASHTO[e.id]>Date.now()) cls.push("flash");
     if(isBlank) cls.push("blank");
+    /* light green for money in, light red for money out — unless a colour
+       tag or a reminder already colours the row (those keep their colour) */
+    if(!t && !rem && !anc && !isBlank){
+      var sgn = v ? v : (function(){ var f=fxOf(e), k=Object.keys(f); return k.length ? f[k[0]] : 0; })();
+      if(sgn<0) cls.push("out"); else if(sgn>0) cls.push("in");
+    }
     return '<tr data-id="'+e.id+'" title="'+esc(tip)+'" '+(t?'data-tag="'+col+'" ':'')+(cls.length?'class="'+cls.join(" ")+'"':'')+'>'+
       '<td class="c-sel"><input type="checkbox" data-pick="'+e.id+'" '+(PICK[e.id]?"checked":"")+'></td>'+
       '<td class="c-no num">'+(idx+1)+'</td>'+
@@ -2678,6 +2701,7 @@ function undoAudit(r){
   var needsEntry = ["EDIT","TAG","MOVE"].indexOf(r.action)>-1;
   if(needsEntry && !DB.entries[id]) return toast("That entry no longer exists — it was deleted");
   if(!confirm(undoQuestion(r))) return;
+  opMark("u-");
 
   if(r.action==="ADD" || r.action==="RESTORE"){
     delete DB.entries[id]; op({t:"delete", id:id});
@@ -2710,17 +2734,193 @@ function undoAudit(r){
   rebuild(); renderAll();
   toast("Undone — the undo is recorded in History too");
 }
+/* ---------------------------------------------- one click, one change ---- */
+function batchOf(r){ var m=String(r.opId||"").match(/^(.+)\.(\d+)$/); return m ? r.user+"|"+m[1] : ""; }
+/* rows (newest first) -> items; an item is one change, however many lines it touched */
+function groupAudit(rows){
+  var out=[], at={}, legacy=null;
+  rows.forEach(function(r){
+    var k=batchOf(r);
+    if(k){
+      legacy=null;
+      if(at[k]!=null){ out[at[k]].rows.push(r); return; }
+      at[k]=out.length; out.push({key:k, rows:[r]}); return;
+    }
+    /* lines saved before batches existed: the same person doing the same kind
+       of thing to the same account within seconds was one bulk action */
+    var kind=auditKind(r), t=Date.parse(r.ts)||0;
+    if(legacy && legacy.user===r.user && legacy.kind===kind && legacy.acc===String(r.account||"") &&
+       Math.abs(legacy.t-t)<=15000 && ["LOGIN","SNAPSHOT","VERSION_NAMED"].indexOf(r.action)<0){
+      legacy.item.rows.push(r); legacy.t=t; return;
+    }
+    var it={key:"L|"+r.user+"|"+r.ts+"|"+(r.entryId||""), rows:[r]};
+    legacy={user:r.user, kind:kind, acc:String(r.account||""), t:t, item:it};
+    out.push(it);
+  });
+  return out;
+}
+var BATCHFULL={}, BATCHFETCH={};
+function fullBatch(k){ return BATCHFULL[k] || null; }
+/* the cached feed holds only the newest lines — a big change is fetched whole
+   (once it has finished saving, and again if more of it has arrived since) */
+function needFullBatches(items, cacheLen){
+  var last=items[items.length-1];
+  if(!last || !last.key || last.rows.length<2 || cacheLen<60) return;
+  var have=BATCHFULL[last.key], newest=last.rows[0].ts;
+  if(have && String(have[0].ts)>=String(newest)) return;
+  if(Q.length || net.sending) return;
+  if(Date.now()-(BATCHFETCH[last.key]||0)<4000) return;
+  BATCHFETCH[last.key]=Date.now();
+  api("audit",{limit:2000}).then(function(res){
+    if(!res || !res.ok) return;
+    groupAudit(visibleAudit(res.rows||[])).forEach(function(it){ if(it.key && it.rows.length>1) BATCHFULL[it.key]=it.rows; });
+    renderFeed();
+  }).catch(function(){});
+}
+function tokSet(v){ return String(v||"").split(",").map(function(x){ return x.trim(); }).filter(Boolean); }
+/* what kind of change one line of the log is, for counting */
+function auditKind(r){
+  switch(r.action){
+    case "ADD": return "add"; case "DELETE": return "del"; case "RESTORE": return "res";
+    case "MOVE": return "move|"+r.newValue;
+    case "EDIT": return r.field==="pos" ? "pos" : "edit|"+r.field;
+    case "TAG": {
+      var o=tokSet(r.oldValue), n=tokSet(r.newValue);
+      var pick=function(arr,f){ return arr.filter(f).sort().join(); };
+      if(pick(o,function(x){return FX_RE.test(x);})!==pick(n,function(x){return FX_RE.test(x);})) return "fx";
+      if(pick(o,function(x){return x.indexOf("cp:")===0;})!==pick(n,function(x){return x.indexOf("cp:")===0;})) return "cp";
+      if(o.indexOf("hide")<0 && n.indexOf("hide")>-1) return "hide";
+      if(o.indexOf("hide")>-1 && n.indexOf("hide")<0) return "count";
+      if(o.indexOf("rem")<0 && n.indexOf("rem")>-1) return "rem";
+      if(o.indexOf("rem")>-1 && n.indexOf("rem")<0) return "unrem";
+      var col=n.filter(function(x){ return tagOf(x); })[0];
+      return col ? "colour|"+col : "uncolour";
+    }
+  }
+  return "other|"+r.action;
+}
+function kindPhrase(k, n){
+  var N="<b>"+n+" entr"+(n===1?"y":"ies")+"</b>", p=k.split("|");
+  switch(p[0]){
+    case "add": return "added "+N; case "del": return "deleted "+N; case "res": return "restored "+N;
+    case "move": return "moved "+N+" to <b>"+esc(p[1])+"</b>";
+    case "pos": return "reordered "+N;
+    case "edit": return "changed the <b>"+esc(p[1])+"</b> of "+N;
+    case "fx": return "changed the currency of "+N;
+    case "cp": return "changed where "+N+" were copied";
+    case "hide": return "left "+N+" out of the totals";
+    case "count": return "counted "+N+" again";
+    case "rem": return "flagged "+N+" as reminders";
+    case "unrem": return "cleared the reminder on "+N;
+    case "colour": return "tagged "+N+" <b>"+esc(tagLabel(p[1]))+"</b>";
+    case "uncolour": return "cleared the colour tag of "+N;
+  }
+  return esc(p[1]||"changed")+" × "+n;
+}
+function groupLine(item){
+  var rows=fullBatch(item.key) || item.rows;
+  if(rows.length===1) return auditLine(rows[0]);
+  var real=rows.filter(function(r){ return !(r.action==="EDIT" && r.field==="pos"); });
+  if(!real.length) real=rows;
+  var ids={}; real.forEach(function(r){ ids[r.entryId||r.account||r.ts]=1; });
+  /* several fields of one entry (a currency change, a new line put in place) */
+  if(Object.keys(ids).length===1){
+    var more=real.length-1;
+    return auditLine(real[real.length-1])+(more?' <span style="color:var(--ink-3)">+ '+more+' more change'+(more===1?"":"s")+'</span>':"");
+  }
+  var count={}, order=[];
+  real.forEach(function(r){
+    var k=auditKind(r);
+    if(!count[k]){ count[k]={}; order.push(k); }
+    count[k][r.entryId||r.ts]=1;
+  });
+  order.sort(function(a,b){ return Object.keys(count[b]).length-Object.keys(count[a]).length; });
+  var accs={}; real.forEach(function(r){ if(r.account && r.action!=="MOVE") accs[r.account]=1; });
+  var an=Object.keys(accs);
+  var where = an.length===1 ? " in <b>"+esc(an[0])+"</b>" : (an.length>1 ? " in "+an.length+" accounts" : "");
+  var parts=order.slice(0,3).map(function(k){ return kindPhrase(k, Object.keys(count[k]).length); });
+  if(order.length>3) parts.push("more");
+  var trunc = !fullBatch(item.key) && item.trunc ? ' <span style="color:var(--ink-3)">(counting…)</span>' : "";
+  var undid = /^u-/.test(String(item.key).split("|")[1]||"") ? "undid a change — " : "";
+  return undid+parts.join(", ")+where+trunc;
+}
+function canUndoItem(item){ return (fullBatch(item.key)||item.rows).some(canUndo); }
+/* undo one line of the log without asking; returns false when it could not */
+function undoOne(r){
+  if(!canUndo(r)) return false;
+  var id=r.entryId;
+  if(["EDIT","TAG","MOVE"].indexOf(r.action)>-1 && !DB.entries[id]) return false;
+  if(r.action==="ADD" || r.action==="RESTORE"){
+    if(!DB.entries[id]) return false;
+    delete DB.entries[id]; op({t:"delete", id:id});
+  }
+  else if(r.action==="DELETE"){ op({t:"restore", id:id}); }
+  else if(r.action==="EDIT" || r.action==="TAG"){
+    var f=r.field, v=r.oldValue;
+    if(f==="amount"||f==="pos") v=Number(v)||0;
+    else if(f==="date") v=parseDate(v)||"";
+    else v=(v==null?"":String(v));
+    DB.entries[id][f]=v;
+    op({t:"update", id:id, field:f, val:v, old:r.newValue});
+  }
+  else if(r.action==="MOVE"){
+    var target=S.accounts.filter(function(a){ return String(a.name)===String(r.oldValue); })[0];
+    if(!target) return false;
+    DB.entries[id].accountId=target.id;
+    op({t:"move", id:id, toAccount:target.id});
+  }
+  else if(r.action==="OPENING" || r.action==="ACCOUNT_EDIT"){
+    var acc=S.accounts.filter(function(a){ return String(a.name)===String(r.account); })[0];
+    if(!acc) return false;
+    var af=(r.action==="OPENING")?"opening":r.field, av=r.oldValue;
+    if(af==="opening"||af==="pos") av=Number(av)||0; else av=(av==null?"":String(av));
+    DB.accounts[acc.id][af]=av;
+    op({t:"account", op:"edit", id:acc.id, field:af, val:av, old:r.newValue});
+  }
+  return true;
+}
+/* Undo a whole change. The cached log may hold only part of a big one, so
+   the whole change is fetched first — never half undone.                 */
+function undoItem(item){
+  if(item.rows.length===1 && !item.trunc && (!item.key || /^L\|/.test(item.key))) return undoAudit(item.rows[0]);
+  if(!can("undo")) return nope("You are not allowed to undo other people\u2019s work");
+  var key=item.key;
+  var go=function(rows){
+    var tmp=document.createElement("div"); tmp.innerHTML=groupLine({key:key, rows:rows});
+    var who=(rows[0].user===AUTH.user?"your":rows[0].user+"'s");
+    if(rows.length===1) return undoAudit(rows[0]);
+    if(!confirm("Undo "+who+" change?\n\n"+rows[0].user+" "+tmp.textContent+"\n\nAll of it goes back the way it was, as one change.")) return;
+    var done=0, skip=0;
+    opMark("u-");
+    rows.forEach(function(r){ if(undoOne(r)) done++; else if(!(r.action==="EDIT"&&r.field==="pos")) skip++; });
+    rebuild(); renderAll();
+    toast("Undone"+(skip?" — "+skip+" line"+(skip===1?" was":"s were")+" deleted or changed since and left alone":"")+" · it shows in the log as one change");
+  };
+  if(!key) return go(item.rows);
+  var known=fullBatch(key);
+  if(known) return go(known);
+  toast("Getting the whole change…");
+  api("audit",{limit:2000}).then(function(res){
+    if(!res || !res.ok) throw new Error("x");
+    var all=groupAudit(visibleAudit(res.rows||[])).filter(function(it){ return it.key===key; })[0];
+    go(all ? all.rows : item.rows);
+  }).catch(function(){ toast("Could not load the whole change — try again when you are online"); });
+}
 function renderFeed(){
-  var rows=visibleAudit(DB.audit).slice(0,25);
-  $("#feed").innerHTML = rows.length ? rows.map(function(r,i){
+  var cached=visibleAudit(DB.audit), items=groupAudit(cached);
+  if(items.length){ var lastIt=items[items.length-1]; lastIt.trunc = lastIt.key && cached.length>=60; }
+  items=items.slice(0,25);
+  $("#feed").innerHTML = items.length ? items.map(function(it,i){
+    var r=it.rows[0];
     return '<div class="fi"><div class="av" style="background:'+personColor(r.user)+'">'+esc(initials(r.user))+'</div>'+
-      '<div class="tx"><b>'+esc(r.user)+'</b> '+auditLine(r)+
+      '<div class="tx"><b>'+esc(r.user)+'</b> '+groupLine(it)+
       '<div class="tm" title="'+esc(fmtWhen(r.ts))+'">'+esc(ago(r.ts))+'</div></div>'+
-      (canUndo(r)?'<button class="undo" data-undo="'+i+'" title="Undo this change">undo</button>':'')+'</div>';
+      (canUndoItem(it)?'<button class="undo" data-undo="'+i+'" title="Undo this change">undo</button>':'')+'</div>';
   }).join("") : '<div class="fi" style="color:var(--ink-3)">Nothing yet — changes appear here as they happen.</div>';
   $$("#feed [data-undo]").forEach(function(b){
-    b.onclick=function(){ undoAudit(rows[+b.dataset.undo]); };
+    b.onclick=function(){ undoItem(items[+b.dataset.undo]); };
   });
+  needFullBatches(groupAudit(cached), cached.length);
 }
 
 /* ======================================================= SELECT / BULK === */
@@ -2796,7 +2996,14 @@ function renderBulk(){
   $("#bulk-rem").onclick=function(){ toggleRem(Object.keys(PICK), true); };
   $("#bulk-hide").onclick=function(){ toggleHide(Object.keys(PICK), true); };
   $("#bulk-show").onclick=function(){ toggleHide(Object.keys(PICK), false); };
-  $$("#bulk-mode button").forEach(function(b){ b.classList.toggle("on", b.dataset.m===BULKMODE); });
+  /* the bank sheets are the source: their lines are copied out, never moved */
+  var bank=isMirror(acct());
+  if(bank) BULKMODE="copy";
+  $$("#bulk-mode button").forEach(function(b){
+    b.classList.toggle("on", b.dataset.m===BULKMODE);
+    if(b.dataset.m==="move") b.style.display = bank ? "none" : "";
+    if(b.dataset.m==="copy") b.title = bank ? acct().name+" is a bank sheet — its lines are copied to other accounts, never moved" : "";
+  });
   var mv=$("#bulk-move");
   mv.innerHTML='<option value="">'+(BULKMODE==="copy"?"Copy to…":"Move to…")+'</option>'+
     visibleAccounts().filter(function(a){return a.id!==S.activeId;})
@@ -2816,6 +3023,7 @@ function bulkTag(tag){
 }
 function bulkMove(toId){
   if(!canWrite()) return;
+  if(isMirror(acct())) return copyEntries(Object.keys(PICK), toId);   /* bank sheets copy, never move */
   if(!canTarget(toId)) return;
   var ids=Object.keys(PICK), target=S.accounts.filter(function(a){return a.id===toId;})[0];
   if(!target) return;
@@ -3339,6 +3547,7 @@ function splitOption(){
   return splitPair() ? '<option value="__SPLIT__">'+esc(SPLIT_ACCOUNTS.join(" + "))+' — split 50/50</option>' : '';
 }
 function splitEntries(ids, copy){
+  if(isMirror(acct())) copy=true;                                      /* bank sheets copy, never move */
   if(!canWrite()) return;
   var pair=splitPair();
   if(!pair) return toast("Both "+SPLIT_ACCOUNTS.join(" and ")+" accounts are needed for that");
@@ -4326,7 +4535,12 @@ function openCtx(x,y,id){
     '<button class="ci" data-act="hide">'+EYE+(isHidden(e)?" Count this entry again":" Leave out of the totals")+'</button>'+
     '<button class="ci" data-act="fx">💱 Currency (AED / USD / EUR)</button>'+
     (isMirror(acct())?'<button class="ci" data-act="cplink">🔗 Where was this copied?</button>':'')+
-    (others.length?'<div class="lab">Send to another account</div><div class="wrap">'+
+    (others.length && isMirror(acct())
+      ? '<div class="lab">Copy to another account</div><div class="wrap">'+
+        '<select id="ctx-move"><option value="">Copy it to…</option>'+
+        others.map(function(a){return '<option value="'+a.id+'">'+esc(a.name)+'</option>';}).join("")+splitOption()+'</select>'+
+        '<div class="hint" style="font-size:11px;margin:2px 2px 0">'+esc(acct().name)+' is a bank sheet — lines are copied from here, never moved.</div></div>'
+      : others.length?'<div class="lab">Send to another account</div><div class="wrap">'+
       '<div class="seg" id="ctx-mode" style="width:100%;height:32px;margin-bottom:5px">'+
         '<button data-m="move" class="on" style="flex:1">→ Move</button>'+
         '<button data-m="copy" style="flex:1">⧉ Copy</button></div>'+
@@ -4357,7 +4571,7 @@ function openCtx(x,y,id){
       op({t:"update", id:e.id, field:"tag", val:val}); closeCtx(); renderAll();
     };
   });
-  var mv=$("#ctx-move",c), ctxMode="move";
+  var mv=$("#ctx-move",c), ctxMode=isMirror(acct()) ? "copy" : "move";
   $$("#ctx-mode button",c).forEach(function(b){
     b.onclick=function(){
       ctxMode=b.dataset.m;
@@ -5208,7 +5422,7 @@ function openHistory(entryId){
     '<div class="body" id="h-body"><div class="hint">Loading…</div></div>'+
     '<footer><button class="tbtn ghost" id="h-csv">↧ CSV</button><button class="tbtn primary" data-close>Close</button></footer>');
   var rows=[];
-  var call = entryId ? api("history",{entryId:entryId}) : api("audit",{limit:600});
+  var call = entryId ? api("history",{entryId:entryId}) : api("audit",{limit:2000});
   call.then(function(res){
     if(!res||!res.ok){ $("#h-body").innerHTML='<div class="hint">Could not load the log. '+esc((res&&res.message)||"")+'</div>'; return; }
     rows=visibleAudit(res.rows||[]); draw();
@@ -5224,19 +5438,29 @@ function openHistory(entryId){
   };
   function draw(){
     var q=($("#h-q")&&$("#h-q").value||"").toLowerCase();
-    var list=rows.filter(function(r){
+    var match=function(r){
       return !q || (r.user+" "+r.action+" "+r.account+" "+r.field+" "+r.oldValue+" "+r.newValue+" "+r.note).toLowerCase().indexOf(q)>-1;
-    });
+    };
+    /* one row per change: a bulk change is one row, with its lines inside */
+    var list=groupAudit(rows).filter(function(it){ return it.rows.some(match); });
+    list.forEach(function(it){ if(it.key && it.rows.length>1) BATCHFULL[it.key]=it.rows; });
     var sub=$("#h-sub"); if(sub) sub.textContent=list.length+" change"+(list.length===1?"":"s")+" · newest first";
-    $("#h-body").innerHTML = list.length ? '<table class="htable"><thead><tr><th>When</th><th>Who</th><th>What changed</th><th></th></tr></thead><tbody>'+
-      list.map(function(r,i){
+    var shown=list.slice(0,600);
+    $("#h-body").innerHTML = shown.length ? '<table class="htable"><thead><tr><th>When</th><th>Who</th><th>What changed</th><th></th></tr></thead><tbody>'+
+      shown.map(function(it,i){
+        var r=it.rows[0], many=it.rows.length>1;
+        var inner = many ? '<details class="hgrp"><summary>'+groupLine(it)+' <span class="hint">· show the '+it.rows.length+' lines</span></summary>'+
+            '<div class="hlines">'+it.rows.slice(0,300).map(function(x){ return '<div>'+auditLine(x)+'</div>'; }).join("")+
+            (it.rows.length>300?'<div class="hint">… and '+(it.rows.length-300)+' more (in the CSV)</div>':'')+'</div></details>'
+          : auditLine(r);
+        var undoable=many ? canUndoItem(it) : canUndo(r);
         return '<tr><td class="w" title="'+esc(r.ts)+'">'+esc(fmtWhen(r.ts))+'</td>'+
           '<td class="w"><span class="who" style="width:22px;height:22px;font-size:8px;display:inline-grid;background:'+personColor(r.user)+'">'+esc(initials(r.user))+'</span> '+esc(r.user)+'</td>'+
-          '<td>'+auditLine(r)+'</td>'+
-          '<td class="w">'+(canUndo(r)?'<button class="tbtn ghost" data-hundo="'+i+'">'+(r.action==="DELETE"?"Restore":"Undo")+'</button>':'')+'</td></tr>';
+          '<td>'+inner+'</td>'+
+          '<td class="w">'+(undoable?'<button class="tbtn ghost" data-hundo="'+i+'">'+(!many && r.action==="DELETE"?"Restore":"Undo")+'</button>':'')+'</td></tr>';
       }).join("")+'</tbody></table>' : '<div class="hint">Nothing recorded yet.</div>';
     $$("#h-body [data-hundo]").forEach(function(b){
-      b.onclick=function(){ var r=list[+b.dataset.hundo]; closeModal(); undoAudit(r); };
+      b.onclick=function(){ var it=shown[+b.dataset.hundo]; closeModal(); undoItem(it); };
     });
   }
 }
