@@ -2095,6 +2095,10 @@ function filtered(a){
       if(isAnchor(e) || !e.date || !amtKey(e)) return false;
       if(!!COPYMATCH[e.id] !== (ui.tag==="cp")) return false;
     }
+    else if(ui.tag==="nbr"||ui.tag==="br"){
+      var bs=bankStatus(e,a); if(!bs) return false;
+      if((bs==="in") !== (ui.tag==="br") || (ui.tag==="nbr" && bs!=="no")) return false;
+    }
     else if(ui.tag==="hide"){ if(!isHidden(e)) return false; }
     else if(ui.tag!=="all"){ var col=colourOf(e); if(ui.tag==="none"?!!col:col!==ui.tag) return false; }
     if(ui.payBy!=="all" && String(e.payBy||"").toUpperCase()!==ui.payBy) return false;
@@ -2360,6 +2364,11 @@ function renderChips(){
     html+='<button class="chip '+(ui.tag==="cp"?"on":"")+'" data-tag="cp">Copied</button>';
   }
   if(!isMirror(acct()) && (ui.tag==="cp"||ui.tag==="ncp")) ui.tag="all";
+  if(!isMirror(acct()) && !isAll() && !isCars() && BANKWATCH && acct().entries.some(function(e){ return bankStatus(e,acct()); })){
+    var nbc=noBankCount(acct());
+    html+='<button class="chip '+(ui.tag==="nbr"?"on":"")+'" data-tag="nbr" title="Bank payments with no line of the same date and amount in WIO BANK / FAB BANK">No bank record'+(nbc?' <b class="cpyn">'+nbc+'</b>':'')+'</button>';
+    html+='<button class="chip '+(ui.tag==="br"?"on":"")+'" data-tag="br">In the bank</button>';
+  } else if(ui.tag==="nbr"||ui.tag==="br") ui.tag="all";
   var fg=(!isAll()&&!isCars()&&!readOnly()) ? fxGuesses(acct()).length : 0;
   if(fg) html+='<button class="chip fxguess" data-fxreview="1" title="Lines at AED 0 whose details mention euros or dollars">💱 '+fg+' look like EUR / USD</button>';
   if(Object.keys(used).length) html+='<button class="chip '+(ui.tag==="none"?"on":"")+'" data-tag="none">Untagged</button>';
@@ -2424,7 +2433,7 @@ function renderTable(){
       '<td class="c-no num">'+(idx+1)+'</td>'+
       '<td class="c-date" data-field="date">'+(isBlank?"":esc(isTouch()?fmtDateShort(e.date):fmtDate(e.date)))+'</td>'+
       '<td class="c-det" data-field="details">'+(rem?BELL:"")+(anc?ANCH:"")+
-        (mir?copyChip(e,a):'')+
+        (mir?copyChip(e,a):bankChip(e,a))+
         (hid?'<button class="unhide" data-hide="'+e.id+'" title="Not counted — click to count it again">'+EYE+'</button>':'')+
         esc(UP(e.details))+'</td>'+
       '<td class="c-pay" data-field="payBy">'+(isBlank?"":'<span class="pill '+(String(e.payBy).toUpperCase()==="BANK"?"bank":"")+'">'+esc(e.payBy||"CASH")+'</span>')+'</td>'+
@@ -2464,9 +2473,11 @@ function renderTable(){
     : '<b>'+a.entries.length+'</b> '+(a.entries.length===1?'entry':'entries')+
       (totals(a).hidden?' · <b>'+totals(a).hidden+'</b> not counted ('+fmt(totals(a).hiddenSum,a.currency)+')':'')+
       (mir?' · <span class="lnk" data-ncp="1"><b>'+notCopiedCount(a)+'</b> not copied to another account yet</span>':'')+
+      (!mir && BANKWATCH && noBankCount(a) ? ' · <span class="lnk" data-nbr="1"><b>'+noBankCount(a)+'</b> bank payment'+(noBankCount(a)===1?"":"s")+' with no bank record</span>':'')+
       ' · newest first · tap a cell to edit · hold the dots on the right and drag to move a row · '+(isTouch()?"long-press":"right-click")+' a row for more';
   if(!off){ var oc=$("#opening-cell"); if(oc){ oc.style.cursor="text"; oc.onclick=function(){ editOpening(oc); }; } }
   var ncl=$("#footnote [data-ncp]"); if(ncl) ncl.onclick=function(){ ui.tag="ncp"; renderChips(); renderTable(); };
+  var nbl=$("#footnote [data-nbr]"); if(nbl) nbl.onclick=function(){ ui.tag="nbr"; renderChips(); renderTable(); };
   syncSelAllBox();
 }
 function renderAllView(){
@@ -2622,6 +2633,9 @@ function auditLine(r){
       var wasH=/(^|,)hide(,|$)/.test(String(r.oldValue||"")), isH=/(^|,)hide(,|$)/.test(String(r.newValue||""));
       if(!wasH && isH) return "left <b>"+esc(r.note||"an entry")+"</b> out of the totals"+acc;
       if(wasH && !isH) return "counted <b>"+esc(r.note||"an entry")+"</b> again"+acc;
+      var wasN=/(^|,)nb(,|$)/.test(String(r.oldValue||"")), isN=/(^|,)nb(,|$)/.test(String(r.newValue||""));
+      if(!wasN && isN) return "marked <b>"+esc(r.note||"an entry")+"</b> as needing no bank record"+acc;
+      if(wasN && !isN) return "set <b>"+esc(r.note||"an entry")+"</b> to need a bank record again"+acc;
       var wasR=/(^|,)rem(,|$)/.test(String(r.oldValue||"")), isR=/(^|,)rem(,|$)/.test(String(r.newValue||""));
       if(!wasR && isR) return "flagged <b>"+esc(r.note||"an entry")+"</b> as a reminder"+acc;
       if(wasR && !isR) return "cleared the reminder on <b>"+esc(r.note||"an entry")+"</b>"+acc;
@@ -2778,6 +2792,8 @@ function auditKind(r){
       if(pick(o,function(x){return x.indexOf("cp:")===0;})!==pick(n,function(x){return x.indexOf("cp:")===0;})) return "cp";
       if(o.indexOf("hide")<0 && n.indexOf("hide")>-1) return "hide";
       if(o.indexOf("hide")>-1 && n.indexOf("hide")<0) return "count";
+      if(o.indexOf("nb")<0 && n.indexOf("nb")>-1) return "nb";
+      if(o.indexOf("nb")>-1 && n.indexOf("nb")<0) return "unnb";
       if(o.indexOf("rem")<0 && n.indexOf("rem")>-1) return "rem";
       if(o.indexOf("rem")>-1 && n.indexOf("rem")<0) return "unrem";
       var col=n.filter(function(x){ return tagOf(x); })[0];
@@ -2798,6 +2814,8 @@ function kindPhrase(k, n){
     case "hide": return "left "+N+" out of the totals";
     case "count": return "counted "+N+" again";
     case "rem": return "flagged "+N+" as reminders";
+    case "nb": return "marked "+N+" as needing no bank record";
+    case "unnb": return "set "+N+" to need a bank record again";
     case "unrem": return "cleared the reminder on "+N;
     case "colour": return "tagged "+N+" <b>"+esc(tagLabel(p[1]))+"</b>";
     case "uncolour": return "cleared the colour tag of "+N;
@@ -7781,7 +7799,7 @@ function mentionsAmount(text, v){
 function amtNeg(e){ if(Number(e.amount)) return Number(e.amount)<0; var f=fxOf(e), k=Object.keys(f); return k.length?f[k[0]]<0:false; }
 function buildCopyMatch(){
   var out={}, mirrors=S.accounts.filter(isMirror);
-  if(!mirrors.length){ COPYMATCH=out; return; }
+  if(!mirrors.length){ COPYMATCH=out; BANKREC={}; BANKWATCH=null; return; }
   var pool={};
   S.accounts.forEach(function(a){
     if(isMirror(a)) return;
@@ -7865,6 +7883,148 @@ function buildCopyMatch(){
     hit.used=true; out[e.id]=[hit];
   });
   COPYMATCH=out;
+  /* the other way round: which bank line each entry came from */
+  var rec={};
+  Object.keys(out).forEach(function(bid){
+    if(!Array.isArray(out[bid])) return;
+    var h=idx[bid]; if(!h) return;
+    out[bid].forEach(function(x){ (rec[x.e.id]=rec[x.e.id]||[]).push({e:h.e, a:h.a}); });
+  });
+  BANKREC=rec;
+  /* only from the day every bank sheet has its lines — before that there is
+     nothing to look in */
+  var starts=mirrors.filter(function(m){ return canSeeAccount(m.id); }).map(function(m){
+    var d=""; m.entries.forEach(function(e){ if(!isAnchor(e) && e.date && amtKey(e)){ var k=dayKey(e); if(k && (!d || k<d)) d=k; } });
+    return d;
+  }).filter(Boolean).sort();
+  BANKWATCH = starts.length ? {from:starts[starts.length-1]} : null;
+}
+var BANKREC={}, BANKWATCH=null;
+/* An entry paid BY BANK in an ordinary account: is it in a bank sheet?
+   "in" · "no" (no bank line found) · "nb" (marked: needs none) · null       */
+function bankStatus(e, a){
+  if(!BANKWATCH || isMirror(a)) return null;
+  if(/(^|[^A-Z])CASH([^A-Z]|$)/i.test(String(a.name||""))) return null;     /* the CASH tab never goes through a bank */
+  if(isAnchor(e) || isHidden(e) || !e.date || !amtKey(e)) return null;
+  if(String(e.payBy||"").toUpperCase()!=="BANK") return null;
+  if(dayKey(e)<BANKWATCH.from) return null;
+  if(BANKREC[e.id]) return "in";
+  return tagTokens(e).indexOf("nb")>-1 ? "nb" : "no";
+}
+function bankChip(e, a){
+  var st=bankStatus(e,a); if(!st) return "";
+  if(st==="nb") return '<span class="cpy na" data-bankpick="'+e.id+'" title="Marked as not needing a bank record — click to change">no bank needed</span>';
+  if(st==="no") return '<span class="cpy no" data-bankpick="'+e.id+'" title="No line with this date and amount in any bank sheet — click to find it, or mark it as not needing one">no bank record</span>';
+  var m=BANKREC[e.id], names=[];
+  m.forEach(function(x){ if(names.indexOf(x.a.name)<0) names.push(x.a.name); });
+  var tip=m.map(function(x){ return x.a.name+": "+UP(x.e.details||"")+" ("+(isForeign(x.e)&&!Number(x.e.amount)?fxText(x.e):fmt(x.e.amount,x.a.currency))+")"; }).join("\n");
+  return '<span class="cpy ok" data-bankgo="'+e.id+'" title="'+esc("In the bank — "+tip+"\nClick to go there")+'">✓ '+esc(names.join(" + "))+'</span>';
+}
+function noBankCount(a){
+  var n=0; a.entries.forEach(function(e){ if(bankStatus(e,a)==="no") n++; });
+  return n;
+}
+function bankGo(id){
+  var m=BANKREC[id]; if(!m || !m.length) return;
+  var t=m[0];
+  saveScroll(); S.activeId=t.a.id; ui.tag="all"; ui.q=""; if($("#q")) $("#q").value=""; ui.month="all"; ui.payBy="all";
+  cacheAll(); renderAll();
+  setTimeout(function(){
+    var tr=$('#tbody tr[data-id="'+t.e.id+'"]');
+    FLASHTO[t.e.id]=Date.now()+2000;
+    if(tr){ tr.scrollIntoView({block:"center"}); tr.classList.add("flash"); }
+    setTimeout(function(){ delete FLASHTO[t.e.id]; var r=$('#tbody tr[data-id="'+t.e.id+'"]'); if(r) r.classList.remove("flash"); },2000);
+  },60);
+}
+/* "no bank record": find the bank line by hand (the link is kept on the bank
+   line, as "cp:", exactly like linking from the bank side), or mark the entry
+   as one that needs no bank record ("nb" in its tag)                        */
+function openBankPicker(id){
+  var idx=entryIndex(), hit=idx[id]; if(!hit) return;
+  var e=hit.e, a=hit.a;
+  var mayEdit = can("edit") && !acctLocked(a.id);
+  var nb=tagTokens(e).indexOf("nb")>-1;
+  var day=dayKey(e), neg=amtNeg(e);
+  function aedVal(x){
+    if(Number(x.amount)) return Number(x.amount);
+    var f=fxOf(x), k=Object.keys(f); if(k.length!==1) return null;
+    var r=fxAedRate(k[0]); return r ? Math.round(f[k[0]]*r*100)/100 : null;
+  }
+  var mine=aedVal(e);
+  function dd(d){ var x=Date.parse(day), y=Date.parse(d); return (isNaN(x)||isNaN(y))?9999:Math.abs(x-y)/864e5; }
+  var pool=[];
+  S.accounts.forEach(function(b){
+    if(!isMirror(b) || !canSeeAccount(b.id)) return;
+    b.entries.forEach(function(x){ if(!isAnchor(x) && x.date && hasMoney(x)) pool.push({e:x, a:b, dd:dd(dayKey(x))}); });
+  });
+  var pick=null;
+  openModal('<header><div><h3>Where is this in the bank?</h3><p id="bpk-sub"></p></div><button class="tbtn" data-close>✕</button></header>'+
+    '<div class="body" style="padding-top:12px">'+
+      '<div class="hint" style="margin-bottom:10px">Pick the bank line this payment came from. It can be on another day, or a bank line that was split into several entries.</div>'+
+      '<input id="bpk-q" placeholder="Search the bank sheets — details or amount" style="width:100%;height:36px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);padding:0 10px;outline:none;font-size:13px">'+
+      '<div id="bpk-list" style="margin-top:10px"></div>'+
+    '</div>'+
+    '<footer style="flex-wrap:wrap"><span class="hint" id="bpk-sum" style="margin-right:auto"></span>'+
+      (mayEdit?'<button class="tbtn ghost" id="bpk-nb">'+(nb?"It needs a bank record":"Doesn\u2019t need a bank record")+'</button>'+
+               '<button class="tbtn primary" id="bpk-save" disabled>Link</button>'
+             :'<button class="tbtn primary" data-close>Close</button>')+
+    '</footer>');
+  $("#bpk-sub").textContent=a.name+" · "+fmtDate(e.date)+" · "+UP(e.details||"")+" · "+
+    (isForeign(e)&&!Number(e.amount)?fxText(e):fmt(e.amount,a.currency))+(nb?" · marked: no bank record needed":"");
+  function draw(){
+    var q=String($("#bpk-q").value||"").trim().toLowerCase();
+    var list=pool.filter(function(o){
+      if(q){
+        var hay=(o.a.name+" "+(o.e.details||"")+" "+fmtDate(o.e.date)+" "+o.e.amount+" "+Math.abs(o.e.amount).toFixed(2)+" "+fxText(o.e)).toLowerCase();
+        return hay.indexOf(q)>-1 || hay.indexOf(q.replace(/,/g,""))>-1;
+      }
+      var v=aedVal(o.e);
+      if(amtNeg(o.e)!==neg || o.dd>31) return false;
+      return mine==null || v==null || Math.abs(v)+0.05>=Math.abs(mine);          /* the bank line is this or bigger */
+    });
+    function near(o){ var v=aedVal(o.e); return (mine==null||v==null)?0:Math.abs(Math.abs(v)-Math.abs(mine)); }
+    list.sort(function(x,y){ return (x.dd-y.dd) || (near(x)-near(y)); });
+    var more=list.length>80; list=list.slice(0,80);
+    $("#bpk-list").innerHTML = list.length ? list.map(function(o){
+      var x=o.e, m=COPYMATCH[x.id];
+      var now = Array.isArray(m) ? "→ "+m.map(function(y){ return y.a.name; }).filter(function(n,i,arr){ return arr.indexOf(n)===i; }).join(" + ")
+              : (m==="none" ? "nothing to copy" : "not copied");
+      return '<label class="cpk-row'+(pick===x.id?' on':'')+'">'+
+        '<input type="radio" name="bpk" data-bpk="'+x.id+'" '+(pick===x.id?"checked":"")+(mayEdit?"":" disabled")+'>'+
+        '<span class="cpk-d">'+esc(fmtDateShort(x.date))+'</span>'+
+        '<span class="cpk-a">'+esc(o.a.name)+'</span>'+
+        '<span class="cpk-t">'+esc(UP(x.details||""))+' <i>· '+esc(now)+'</i></span>'+
+        '<span class="cpk-m num '+(amtNeg(x)?"neg":"pos")+'">'+esc(!Number(x.amount)&&isForeign(x)?fxText(x):fmt(x.amount,o.a.currency))+'</span></label>';
+    }).join("")+(more?'<div class="hint" style="padding:8px 2px">Showing the closest 80 — search to narrow it down.</div>':'')
+      : '<div class="hint" style="padding:10px 2px">Nothing close by in the bank sheets. Search above — or, if it never went through a bank, mark it below.</div>';
+    $$("#bpk-list [data-bpk]").forEach(function(r){
+      r.onchange=function(){ pick=r.dataset.bpk; $$("#bpk-list .cpk-row").forEach(function(l){ l.classList.toggle("on", l.contains(r)); });
+        var b=$("#bpk-save"); if(b) b.disabled=false;
+        var o=pool.filter(function(p){ return p.e.id===pick; })[0];
+        $("#bpk-sum").textContent = o ? "Link to "+o.a.name+" · "+fmtDate(o.e.date)+" · "+UP(o.e.details||"") : ""; };
+    });
+  }
+  $("#bpk-q").oninput=draw; draw();
+  if(!mayEdit) return;
+  $("#bpk-nb").onclick=function(){
+    var t=tagTokens(e).filter(function(x){ return x!=="nb"; }); if(!nb) t.push("nb");
+    var val=t.join(",");
+    e.tag=val; if(DB.entries[e.id]) DB.entries[e.id].tag=val;
+    op({t:"update", id:e.id, field:"tag", val:val});
+    closeModal(); rebuild(); renderAll();
+    toast(nb ? "It shows again if no bank line is found" : "Marked: no bank record needed");
+  };
+  $("#bpk-save").onclick=function(){
+    var bl=DB.entries[pick]; if(!bl) return;
+    /* keep what the bank line already answers for, and add this one */
+    var m=COPYMATCH[pick], ids=Array.isArray(m) ? m.map(function(x){ return x.e.id; }) : [];
+    if(ids.indexOf(e.id)<0) ids.push(e.id);
+    var val=withCp(bl, ids);
+    var nbOff=tagTokens(e).filter(function(x){ return x!=="nb"; }).join(",");
+    if(val!==String(bl.tag||"")){ bl.tag=val; op({t:"update", id:bl.id, field:"tag", val:val}); }
+    if(nbOff!==String(e.tag||"")){ e.tag=nbOff; if(DB.entries[e.id]) DB.entries[e.id].tag=nbOff; op({t:"update", id:e.id, field:"tag", val:nbOff}); }
+    closeModal(); rebuild(); renderAll(); toast("Linked to the bank line");
+  };
 }
 function copyChip(e, a){
   if(!isMirror(a) || isAnchor(e) || !e.date || !amtKey(e)) return "";
@@ -9118,6 +9278,10 @@ function bind(){
     if(cpg){ ev.stopPropagation(); return copyGo(cpg.dataset.cpygo); }
     var cpp=ev.target.closest("[data-cpypick]");
     if(cpp){ ev.stopPropagation(); return openCopyPicker(cpp.dataset.cpypick); }
+    var bkg=ev.target.closest("[data-bankgo]");
+    if(bkg){ ev.stopPropagation(); return bankGo(bkg.dataset.bankgo); }
+    var bkp=ev.target.closest("[data-bankpick]");
+    if(bkp){ ev.stopPropagation(); return openBankPicker(bkp.dataset.bankpick); }
     var hb=ev.target.closest("[data-hide]");
     if(hb){ ev.stopPropagation(); return toggleHide([hb.dataset.hide]); }
     var cb=ev.target.closest("[data-pick]");
