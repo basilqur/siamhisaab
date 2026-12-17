@@ -223,14 +223,6 @@ thead th{position:sticky;top:0;z-index:3;background:var(--panel);border-bottom:1
   font-size:10.5px;text-transform:uppercase;letter-spacing:.09em;color:var(--ink-3);font-weight:700;text-align:left;padding:8px 12px;white-space:nowrap}
 tbody td{padding:7px 12px;border-bottom:1px solid var(--line-2);vertical-align:top;line-height:1.42}
 tbody tr:hover td{background:var(--panel-2)}
-/* the same pink and green as the Google Sheet */
-:root{--in-row:#bed6ac;--out-row:#eacdcd;--in-row-h:#b2cd9d;--out-row-h:#e2bfbf;--in-ink:#0b5e31;--out-ink:#9b2318}
-[data-theme="dark"]{--in-row:color-mix(in srgb,#7fb55a 24%,var(--panel));--out-row:color-mix(in srgb,#d46a6a 24%,var(--panel));
-  --in-row-h:color-mix(in srgb,#7fb55a 30%,var(--panel));--out-row-h:color-mix(in srgb,#d46a6a 30%,var(--panel));--in-ink:var(--pos);--out-ink:var(--neg)}
-tbody tr.in td{background:var(--in-row)} tbody tr.out td{background:var(--out-row)}
-tbody tr.in .c-amt, tbody tr.in .c-amt *{color:var(--in-ink)} tbody tr.out .c-amt, tbody tr.out .c-amt *{color:var(--out-ink)}
-tbody tr.in .c-bal, tbody tr.out .c-bal, tbody tr.in .c-no, tbody tr.out .c-no{color:var(--ink-2)}
-tbody tr.in:hover td{background:var(--in-row-h)} tbody tr.out:hover td{background:var(--out-row-h)}
 .c-sel{width:34px;padding-left:12px!important}
 .c-no{width:40px;text-align:right;color:var(--ink-3);font-size:12px;
   font-variant-numeric:tabular-nums;padding-right:4px!important;padding-left:2px!important}
@@ -728,7 +720,6 @@ body.allview-on .fab{display:none!important}
   tr.t-blue{background:var(--t-blue-s)} tr.t-red{background:var(--t-red-s)}
   tr.t-green{background:var(--t-green-s)} tr.t-amber{background:var(--t-amber-s)}
   tr.t-purple{background:var(--t-purple-s)} tr.t-teal{background:var(--t-teal-s)}
-  tr.in{background:var(--in-row)} tr.out{background:var(--out-row)}
   tr.picked{background:var(--accent-soft)!important;box-shadow:inset 3px 0 0 var(--accent)}
   .tablewrap tr.opening{display:flex!important;align-items:center;justify-content:space-between;gap:10px;
     background:var(--panel-2)!important;border-top:2px solid var(--line);padding:13px 12px}
@@ -2428,12 +2419,6 @@ function renderTable(){
     if(PICK[e.id]) cls.push("picked");
     if(FLASHTO[e.id] && FLASHTO[e.id]>Date.now()) cls.push("flash");
     if(isBlank) cls.push("blank");
-    /* light green for money in, light red for money out — unless a colour
-       tag or a reminder already colours the row (those keep their colour) */
-    if(!t && !rem && !anc && !isBlank){
-      var sgn = v ? v : (function(){ var f=fxOf(e), k=Object.keys(f); return k.length ? f[k[0]] : 0; })();
-      if(sgn<0) cls.push("out"); else if(sgn>0) cls.push("in");
-    }
     return '<tr data-id="'+e.id+'" title="'+esc(tip)+'" '+(t?'data-tag="'+col+'" ':'')+(cls.length?'class="'+cls.join(" ")+'"':'')+'>'+
       '<td class="c-sel"><input type="checkbox" data-pick="'+e.id+'" '+(PICK[e.id]?"checked":"")+'></td>'+
       '<td class="c-no num">'+(idx+1)+'</td>'+
